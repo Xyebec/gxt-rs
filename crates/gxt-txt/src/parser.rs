@@ -6,7 +6,7 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Copy)]
 pub struct TxtParseOptions {
-    pub codepage: Encoding,
+    pub encoding: Encoding,
     pub uppercase_keys: bool,
     pub remove_double_spaces: bool,
 }
@@ -14,7 +14,7 @@ pub struct TxtParseOptions {
 impl Default for TxtParseOptions {
     fn default() -> Self {
         Self {
-            codepage: Encoding::Windows1252,
+            encoding: Encoding::Windows1252,
             uppercase_keys: true,
             remove_double_spaces: true,
         }
@@ -120,7 +120,7 @@ pub fn parse_txt_files_into_container<P: AsRef<Path>>(
     {
         let mut combined = String::new();
         for path in files {
-            combined.push_str(&read_and_preprocess_txt(path.as_ref(), opts.codepage)?);
+            combined.push_str(&read_and_preprocess_txt(path.as_ref(), opts.encoding)?);
         }
 
         let first_bracket = combined.find('[').unwrap_or(combined.len());
@@ -146,7 +146,7 @@ pub fn parse_txt_files_into_container<P: AsRef<Path>>(
     {
         for path in files {
             let path_ref = path.as_ref();
-            let content = read_and_preprocess_txt(path_ref, opts.codepage)?;
+            let content = read_and_preprocess_txt(path_ref, opts.encoding)?;
 
             let Some(first_bracket) = content.find('[') else {
                 continue;
