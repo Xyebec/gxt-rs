@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/gxt-core",
+    "crates/gxt-txt",
 ]
 
 [workspace.package]

@@ -1,0 +1,11 @@
+[package]
+name = "gxt-txt"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+legacy-compat = []
+
+[dependencies]
+gxt-core = { path = "../gxt-core" }
