@@ -16,6 +16,20 @@ pub enum Encoding {
     Windows1252,
 }
 
+impl TryFrom<u32> for Encoding {
+    type Error = ();
+
+    fn try_from(codepage: u32) -> Result<Self, Self::Error> {
+        match codepage {
+            65001 => Ok(Self::Utf8),
+            1250 => Ok(Self::Windows1250),
+            1251 => Ok(Self::Windows1251),
+            1252 => Ok(Self::Windows1252),
+            _ => Err(()),
+        }
+    }
+}
+
 pub fn get_application_path() -> PathBuf {
     env::current_exe()
         .ok()
