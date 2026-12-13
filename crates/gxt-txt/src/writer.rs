@@ -67,7 +67,7 @@ pub fn write_txt_split(
     sort_using_original: bool,
 ) -> Result<bool, Box<dyn Error>> {
     std::fs::create_dir_all(output_dir)
-        .map_err(|e| format!("ERROR: Failed to create output directory: {}", e))?;
+        .map_err(|e| format!("Failed to create output directory: '{}'", e))?;
 
     let write_single_file = |file_name: &str,
                              cont: &StringContainer,
@@ -85,7 +85,7 @@ pub fn write_txt_split(
 
         let file_path = output_dir.join(format!("{}.txt", safe_name));
         let file = File::create(&file_path)
-            .map_err(|e| format!("ERROR: Failed to create {}: {}", file_path.display(), e))?;
+            .map_err(|e| format!("Failed to create '{}': {}", file_path.display(), e))?;
 
         let mut w = BufWriter::new(file);
         write_u16_le(&mut w, [0xFEFF])?;

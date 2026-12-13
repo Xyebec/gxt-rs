@@ -1,3 +1,4 @@
+mod log;
 mod preset;
 
 use std::env;
@@ -5,6 +6,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 
 use clap::builder::{BoolishValueParser, PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, Parser, value_parser};
@@ -14,6 +16,7 @@ use gxt_core::{Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, Wr
 use gxt_txt::writer::write_txt_split;
 use gxt_txt::{TxtParseOptions, parse_txt_files_into_container, write_txt};
 
+use crate::log::{QUIET, setup_terminal};
 use crate::preset::GamePreset;
 
 #[derive(Clone, Debug)]
@@ -106,6 +109,10 @@ struct CliArgs {
     /// Print help
     #[arg(long = "help", action = ArgAction::Help, global = true)]
     help: Option<bool>,
+
+    /// Suppress informational output
+    #[arg(short = 'q', long = "quiet", global = true)]
+    quiet: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -247,7 +254,7 @@ fn header_type_parser() -> impl TypedValueParser<Value = HeaderType> {
 
 fn collect_txt_from_dir(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("ERROR: Failed to read directory {}: {}", dir.display(), e))?;
+        .map_err(|e| format!("Failed to read directory '{}': {}", dir.display(), e))?;
 
     let mut files: Vec<PathBuf> = entries
         .flatten()
@@ -308,14 +315,14 @@ impl TryFrom<CompileArgs> for CompileConfig {
                 txt_files.push(path);
             } else {
                 return Err(format!(
-                    "ERROR: Expected a .txt file or directory, got '{}'",
+                    "Expected a .txt file or directory, got '{}'",
                     path.display()
                 ));
             }
         }
 
         if txt_files.is_empty() {
-            return Err("ERROR: No valid TXT input files found.".into());
+            return Err("No valid TXT input files found".into());
         }
 
         let mut format = args.common.game.map(GamePreset::format).unwrap_or_default();
@@ -391,7 +398,7 @@ fn build_container(
 ) -> Result<StringContainer, Box<dyn Error>> {
     let mut container = StringContainer::new(key_type, is_wide, special_tagging);
     if let Some(tbl) = table_file {
-        println!("Loading charset table '{}'...", tbl.display());
+        info!("Loading charset table '{}'...", tbl.display());
         container.conversion_table.read_from_file(tbl)?;
     }
 
@@ -430,8 +437,8 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
     };
 
     if !path.exists() {
-        eprintln!(
-            "Warning: Dictionary '{}' not found, hashed keys will be formatted as hex",
+        warn!(
+            "Dictionary '{}' not found, hashed keys will be formatted as hex",
             path.display()
         );
         return;
@@ -440,34 +447,26 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
     match container.key_type {
         KeyType::Crc32 => match HashDictionary::<Crc32>::from_file(&path) {
             Ok(dict) => {
-                println!(
+                info!(
                     "Dictionary '{}' loaded ({} entries)",
                     path.display(),
                     dict.len()
                 );
                 container.set_dictionary(KeyDictionary::Crc32(Rc::new(dict)));
             }
-            Err(e) => eprintln!(
-                "Warning: Failed to read dictionary '{}': {}",
-                path.display(),
-                e
-            ),
+            Err(e) => warn!("Failed to read dictionary '{}': {}", path.display(), e),
         },
         KeyType::Jenkins => {
             match gxt_core::hash::HashDictionary::<gxt_core::hash::Jenkins>::from_file(&path) {
                 Ok(dict) => {
-                    println!(
+                    info!(
                         "Dictionary '{}' loaded ({} entries)",
                         path.display(),
                         dict.len()
                     );
                     container.set_dictionary(KeyDictionary::Jenkins(Rc::new(dict)));
                 }
-                Err(e) => eprintln!(
-                    "Warning: Failed to read dictionary '{}': {}",
-                    path.display(),
-                    e
-                ),
+                Err(e) => warn!("Failed to read dictionary '{}': {}", path.display(), e),
             }
         }
         _ => {}
@@ -481,7 +480,7 @@ fn is_output_dir(path: &Path) -> bool {
 }
 
 fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
-    println!("Decompiling '{}'...", cfg.gxt_file.display());
+    info!("Decompiling '{}'...", cfg.gxt_file.display());
 
     let mut container = build_container(
         cfg.format.key_type,
@@ -493,7 +492,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
     load_dictionary_for_container(&mut container, cfg.dict_file.as_deref());
 
     let mut orig_container = if let Some(ref orig) = cfg.original {
-        println!("Loading original GXT '{}'...", orig.gxt_file.display());
+        info!("Loading original GXT '{}'...", orig.gxt_file.display());
 
         let mut c2 = build_container(
             orig.key_type,
@@ -506,7 +505,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
 
         if !c2.read_gxt(&orig.gxt_file, orig.endian) {
             return Err(format!(
-                "ERROR: Failed to read original GXT file '{}'.",
+                "Failed to read original GXT file '{}'",
                 orig.gxt_file.display()
             )
             .into());
@@ -518,21 +517,17 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
     };
 
     if !container.read_gxt(&cfg.gxt_file, cfg.format.endian) {
-        return Err(format!(
-            "ERROR: Failed to read GXT file '{}'.",
-            cfg.gxt_file.display()
-        )
-        .into());
+        return Err(format!("Failed to read GXT file '{}'", cfg.gxt_file.display()).into());
     }
 
-    println!(
+    info!(
         "Loaded {} table(s) ({} keys)",
         container.total_tables(),
         container.total_keys()
     );
 
     let written = if is_output_dir(&cfg.output_path) {
-        println!(
+        info!(
             "Writing split TXT tables to directory '{}'...",
             cfg.output_path.display()
         );
@@ -545,7 +540,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
             cfg.sort_by_original,
         )?
     } else {
-        println!("Writing TXT to '{}'...", cfg.output_path.display());
+        info!("Writing TXT to '{}'...", cfg.output_path.display());
 
         write_txt(
             &mut container,
@@ -556,19 +551,15 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
     };
 
     if !written {
-        return Err(format!(
-            "ERROR: Failed to write output to '{}'.",
-            cfg.output_path.display()
-        )
-        .into());
+        return Err(format!("Failed to write output to '{}'", cfg.output_path.display()).into());
     }
 
-    println!("Done");
+    success!("Done");
     Ok(())
 }
 
 fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
-    println!(
+    info!(
         "Compiling {} TXT file(s) into '{}'...",
         cfg.txt_files.len(),
         cfg.output_file.display()
@@ -588,17 +579,17 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
         remove_double_spaces: cfg.format.remove_double_spaces,
     };
 
-    println!("Parsing TXT files...");
+    info!("Parsing TXT files...");
     parse_txt_files_into_container(&cfg.txt_files, &mut container, &parse_opts)?;
 
-    println!(
+    info!(
         "Parsed {} table(s) ({} keys)",
         container.total_tables(),
         container.total_keys()
     );
 
     if cfg.format.sort_tables {
-        println!("Sorting mission tables...");
+        info!("Sorting mission tables...");
         container.sort_mission_tables();
     }
 
@@ -609,27 +600,27 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
     };
 
     log_table_stats(&container);
-    println!("Writing GXT to '{}'...", cfg.output_file.display());
+    info!("Writing GXT to '{}'...", cfg.output_file.display());
     if !container.write_gxt_to_path(&cfg.output_file, &flags, cfg.format.endian) {
         return Err(format!(
-            "ERROR: Output file '{}' could not be created.",
+            "Output file '{}' could not be created",
             cfg.output_file.display()
         )
         .into());
     }
 
-    println!("Done");
+    success!("Done");
     Ok(())
 }
 
 fn log_table_stats(container: &StringContainer) {
-    println!(
+    info!(
         "Table MAIN has {} keys",
         container.main_table.keys.get_number_of_keys()
     );
 
     for (name, tbl) in &container.mission_tables {
-        println!(
+        info!(
             "Table {} has {} keys",
             name.as_str(),
             tbl.keys.get_number_of_keys()
@@ -639,8 +630,9 @@ fn log_table_stats(container: &StringContainer) {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args = CliArgs::parse();
+    QUIET.store(args.quiet, Ordering::Relaxed);
 
-    println!(
+    info!(
         "GXT Compiler/Decompiler {} (original by Sergeanur)",
         env!("CARGO_PKG_VERSION")
     );
@@ -652,8 +644,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() {
+    setup_terminal();
+
     if let Err(e) = run() {
-        eprintln!("{}", e);
+        error_msg!("{}", e);
         process::exit(1);
     }
 }

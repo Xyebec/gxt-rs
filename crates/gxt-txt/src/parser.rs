@@ -29,7 +29,7 @@ pub fn remove_returns_and_comments(s: &str) -> Result<String, Box<dyn Error>> {
         match c {
             '{' => {
                 if chars.by_ref().find(|&inner| inner == '}').is_none() {
-                    return Err("ERROR: Unclosed comment bracket '{'".into());
+                    return Err("Unclosed comment bracket '{'".into());
                 }
             }
             '\r' => {
@@ -54,18 +54,18 @@ pub fn read_and_preprocess_txt(
     if let Some(rest) = content.strip_prefix("start") {
         let first_key = rest
             .find('[')
-            .ok_or_else(|| format!("ERROR: File {} has no keys.", filename.display()))?;
+            .ok_or_else(|| format!("File '{}' has no keys", filename.display()))?;
 
         let end_pos = rest.find("end").ok_or_else(|| {
             format!(
-                "ERROR: Couldn't find 'end' for the 'start' block in file {}.",
+                "Couldn't find 'end' for the 'start' block in file '{}'",
                 filename.display()
             )
         })?;
 
         if end_pos > first_key {
             return Err(format!(
-                "ERROR: 'end' for the 'start' block is located after the first key in file {}, this is wrong.",
+                "'end' for the 'start' block is located after the first key in file '{}', this is wrong",
                 filename.display()
             ).into());
         }
@@ -128,9 +128,7 @@ pub fn parse_txt_files_into_container<P: AsRef<Path>>(
         while let Some(chunk) = chunks.next() {
             let Some((raw_key, text_part)) = chunk.split_once(']') else {
                 let preview: String = chunk.chars().take(15).collect();
-                return Err(
-                    format!("ERROR: Didn't find closing key bracket near [{}", preview).into(),
-                );
+                return Err(format!("Didn't find closing key bracket near [{}", preview).into());
             };
 
             if chunks.peek().is_none() {
@@ -156,7 +154,7 @@ pub fn parse_txt_files_into_container<P: AsRef<Path>>(
                 let Some((raw_key, text_part)) = chunk.split_once(']') else {
                     let preview: String = chunk.chars().take(15).collect();
                     return Err(format!(
-                        "ERROR: Didn't find closing key bracket near [{} in file {}",
+                        "Didn't find closing key bracket near [{} in file '{}'",
                         preview,
                         path_ref.display()
                     )

@@ -30,7 +30,7 @@ impl ConversionTable {
 
     pub fn read_from_file(&mut self, path: &Path) -> Result<(), String> {
         let content = std::fs::read_to_string(path)
-            .map_err(|e| format!("ERROR: Failed to read table file {}: {}", path.display(), e))?;
+            .map_err(|e| format!("Failed to read table file {}: {}", path.display(), e))?;
 
         self.map.clear();
         self.reverse_map.clear();
