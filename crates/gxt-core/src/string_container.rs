@@ -222,13 +222,16 @@ impl StringContainer {
         self.mission_tables.clear();
     }
 
-    pub fn add_fallthrough_keys(&mut self, keys: &str) {
-        if keys.is_empty() {
-            return;
-        }
-
-        for key in keys.split(',') {
-            self.add_fallthrough_key(key.encode_utf16().collect());
+    pub fn add_fallthrough_keys<I, S>(&mut self, keys: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for key in keys {
+            let key = key.as_ref();
+            if !key.is_empty() {
+                self.add_fallthrough_key(key.encode_utf16().collect());
+            }
         }
     }
 
