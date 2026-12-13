@@ -516,6 +516,7 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
         sort_main_table_keys: cfg.format.sort_main,
     };
 
+    log_table_stats(&container);
     println!("Writing GXT to '{}'...", cfg.output_file.display());
     if !container.write_gxt_to_path(&cfg.output_file, &flags, cfg.format.endian) {
         return Err(format!(
@@ -527,6 +528,21 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
 
     println!("Done");
     Ok(())
+}
+
+fn log_table_stats(container: &StringContainer) {
+    println!(
+        "Table MAIN has {} keys",
+        container.main_table.keys.get_number_of_keys()
+    );
+
+    for (name, tbl) in &container.mission_tables {
+        println!(
+            "Table {} has {} keys",
+            name.as_str(),
+            tbl.keys.get_number_of_keys()
+        );
+    }
 }
 
 fn run() -> Result<(), Box<dyn Error>> {

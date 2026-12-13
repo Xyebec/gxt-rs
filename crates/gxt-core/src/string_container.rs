@@ -571,23 +571,12 @@ impl StringContainer {
             self.main_table.keys.sort_by_offset();
         }
 
-        println!(
-            "Table MAIN has {} keys",
-            self.main_table.keys.get_number_of_keys()
-        );
-
         self.main_table.write(w, endian)?;
         for (key, tbl) in &mut self.mission_tables {
             let pad = (4 - (w.stream_position()? as usize & 3)) & 3;
             w.write_all(&[0u8; 3][..pad])?;
             w.write_all(key.as_bytes())?;
             tbl.keys.sort_by_keys();
-
-            println!(
-                "Table {} has {} keys",
-                key.as_str(),
-                tbl.keys.get_number_of_keys()
-            );
 
             tbl.write(w, endian)?;
         }
