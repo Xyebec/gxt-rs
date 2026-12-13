@@ -1,6 +1,7 @@
-use std::env;
+use std::error::Error;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::{env, fmt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endian {
@@ -16,8 +17,23 @@ pub enum Encoding {
     Windows1252,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsupportedCodepageError(pub u32);
+
+impl fmt::Display for UnsupportedCodepageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "unsupported codepage {}: expected 65001, 1250, 1251, or 1252",
+            self.0
+        )
+    }
+}
+
+impl Error for UnsupportedCodepageError {}
+
 impl TryFrom<u32> for Encoding {
-    type Error = ();
+    type Error = UnsupportedCodepageError;
 
     fn try_from(codepage: u32) -> Result<Self, Self::Error> {
         match codepage {
@@ -25,7 +41,7 @@ impl TryFrom<u32> for Encoding {
             1250 => Ok(Self::Windows1250),
             1251 => Ok(Self::Windows1251),
             1252 => Ok(Self::Windows1252),
-            _ => Err(()),
+            _ => Err(UnsupportedCodepageError(codepage)),
         }
     }
 }

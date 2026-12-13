@@ -11,5 +11,8 @@ pub use hash::{Crc32, Hash, HashAlgorithm, HashCrc32, HashJenkins, Jenkins, UNRE
 pub use key_char::{
     KeyChar, KeyChar8, KeyChar16, KeyCharWithTime, KeyCharWithTime8, KeyCharWithTime12, TableName,
 };
-pub use string_container::{KeyType, StringContainer, Table, U16String, WriteFlags};
-pub use utils::{Encoding, Endian};
+pub use string_container::{
+    HeaderType, InvalidHeaderTypeError, KeyType, ParseKeyTypeError, StringContainer, Table,
+    U16String, WriteFlags,
+};
+pub use utils::{Encoding, Endian, UnsupportedCodepageError};

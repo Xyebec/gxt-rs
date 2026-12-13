@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::error::Error;
+use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -24,8 +26,19 @@ pub enum KeyType {
     Char12Time,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseKeyTypeError(pub String);
+
+impl fmt::Display for ParseKeyTypeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid key type: {}", self.0)
+    }
+}
+
+impl Error for ParseKeyTypeError {}
+
 impl FromStr for KeyType {
-    type Err = ();
+    type Err = ParseKeyTypeError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.to_uppercase().as_str() {
@@ -35,7 +48,42 @@ impl FromStr for KeyType {
             "JENKINS" => Ok(Self::Jenkins),
             "CHAR8_TIME" => Ok(Self::Char8Time),
             "CHAR12_TIME" => Ok(Self::Char12Time),
-            _ => Err(()),
+            _ => Err(ParseKeyTypeError(value.to_string())),
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum HeaderType {
+    /// Don't write GXT header
+    #[default]
+    None = 0,
+    /// Write GXT header (SA and IV only)
+    Standard = 1,
+    /// Write GTA 2 header
+    Gta2 = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidHeaderTypeError(pub u32);
+
+impl fmt::Display for InvalidHeaderTypeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid header type '{}': expected 0, 1, or 2", self.0)
+    }
+}
+
+impl Error for InvalidHeaderTypeError {}
+
+impl TryFrom<u32> for HeaderType {
+    type Error = InvalidHeaderTypeError;
+
+    fn try_from(val: u32) -> Result<Self, Self::Error> {
+        match val {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Standard),
+            2 => Ok(Self::Gta2),
+            _ => Err(InvalidHeaderTypeError(val)),
         }
     }
 }
@@ -43,7 +91,7 @@ impl FromStr for KeyType {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WriteFlags {
     pub lang_id: char,
-    pub header_type: u32,
+    pub header_type: HeaderType,
     pub sort_main_table_keys: bool,
 }
 
@@ -488,12 +536,17 @@ impl StringContainer {
         flags: &WriteFlags,
         endian: Endian,
     ) -> std::io::Result<()> {
-        if flags.header_type == 1 {
-            self.write_gxt_file_header(w, endian)?;
-        } else if flags.header_type == 2 {
-            let gbl_header = [b'G', b'B', b'L', flags.lang_id as u8, b'd', 0];
-            w.write_all(&gbl_header)?;
+        match flags.header_type {
+            HeaderType::None => {}
+            HeaderType::Standard => {
+                self.write_gxt_file_header(w, endian)?;
+            }
+            HeaderType::Gta2 => {
+                let gbl_header = [b'G', b'B', b'L', flags.lang_id as u8, b'd', 0];
+                w.write_all(&gbl_header)?;
+            }
         }
+
         self.write_gxt_table_list(w, endian)?;
 
         if flags.sort_main_table_keys {
