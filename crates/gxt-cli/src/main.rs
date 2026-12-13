@@ -295,7 +295,7 @@ impl TryFrom<CompileArgs> for CompileConfig {
                 txt_files.push(path);
             } else {
                 return Err(format!(
-                    "ERROR: Expected a .txt file or directory, got {}",
+                    "ERROR: Expected a .txt file or directory, got '{}'",
                     path.display()
                 ));
             }
@@ -376,6 +376,7 @@ fn build_container(
 ) -> Result<StringContainer, Box<dyn Error>> {
     let mut container = StringContainer::new(key_type, is_wide, special_tagging);
     if let Some(tbl) = table_file {
+        println!("Loading charset table '{}'...", tbl.display());
         container.conversion_table.read_from_file(tbl)?;
     }
 
@@ -390,7 +391,7 @@ fn is_output_dir(path: &Path) -> bool {
 }
 
 fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
-    println!("Converting GXT to TXT...");
+    println!("Decompiling '{}'...", cfg.gxt_file.display());
 
     let mut container = build_container(
         cfg.format.key_type,
@@ -401,6 +402,8 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
     )?;
 
     let mut orig_container = if let Some(ref orig) = cfg.original {
+        println!("Loading original GXT '{}'...", orig.gxt_file.display());
+
         let mut c2 = build_container(
             orig.key_type,
             orig.is_wide,
@@ -411,7 +414,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
 
         if !c2.read_gxt(&orig.gxt_file, orig.endian) {
             return Err(format!(
-                "ERROR: Failed to read original GXT file {}.",
+                "ERROR: Failed to read original GXT file '{}'.",
                 orig.gxt_file.display()
             )
             .into());
@@ -423,10 +426,24 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
     };
 
     if !container.read_gxt(&cfg.gxt_file, cfg.format.endian) {
-        return Err(format!("ERROR: Failed to read GXT file {}.", cfg.gxt_file.display()).into());
+        return Err(format!(
+            "ERROR: Failed to read GXT file '{}'.",
+            cfg.gxt_file.display()
+        )
+        .into());
     }
 
+    println!(
+        "Loaded {} table(s) ({} keys)",
+        container.total_tables(),
+        container.total_keys()
+    );
+
     let written = if is_output_dir(&cfg.output_path) {
+        println!(
+            "Writing split TXT tables to directory '{}'...",
+            cfg.output_path.display()
+        );
         std::fs::create_dir_all(&cfg.output_path)?;
 
         write_txt_split(
@@ -436,6 +453,8 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
             cfg.sort_by_original,
         )?
     } else {
+        println!("Writing TXT to '{}'...", cfg.output_path.display());
+
         write_txt(
             &mut container,
             &cfg.output_path,
@@ -446,17 +465,22 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
 
     if !written {
         return Err(format!(
-            "ERROR: Failed to write output to {}.",
+            "ERROR: Failed to write output to '{}'.",
             cfg.output_path.display()
         )
         .into());
     }
 
+    println!("Done");
     Ok(())
 }
 
 fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
-    println!("Converting TXT to GXT...");
+    println!(
+        "Compiling {} TXT file(s) into '{}'...",
+        cfg.txt_files.len(),
+        cfg.output_file.display()
+    );
 
     let mut container = build_container(
         cfg.format.key_type,
@@ -472,9 +496,17 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
         remove_double_spaces: cfg.format.remove_double_spaces,
     };
 
+    println!("Parsing TXT files...");
     parse_txt_files_into_container(&cfg.txt_files, &mut container, &parse_opts)?;
 
+    println!(
+        "Parsed {} table(s) ({} keys)",
+        container.total_tables(),
+        container.total_keys()
+    );
+
     if cfg.format.sort_tables {
+        println!("Sorting mission tables...");
         container.sort_mission_tables();
     }
 
@@ -484,14 +516,16 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
         sort_main_table_keys: cfg.format.sort_main,
     };
 
+    println!("Writing GXT to '{}'...", cfg.output_file.display());
     if !container.write_gxt_to_path(&cfg.output_file, &flags, cfg.format.endian) {
         return Err(format!(
-            "ERROR: Output file {} could not be created.",
+            "ERROR: Output file '{}' could not be created.",
             cfg.output_file.display()
         )
         .into());
     }
 
+    println!("Done");
     Ok(())
 }
 

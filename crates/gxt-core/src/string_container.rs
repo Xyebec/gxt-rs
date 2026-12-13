@@ -244,6 +244,19 @@ impl StringContainer {
             .sort_by(|(l, _), (r, _)| l.as_str().cmp(r.as_str()));
     }
 
+    pub fn total_tables(&self) -> usize {
+        1 + self.mission_tables.len()
+    }
+
+    pub fn total_keys(&self) -> usize {
+        self.main_table.keys.get_number_of_keys()
+            + self
+                .mission_tables
+                .iter()
+                .map(|(_, t)| t.keys.get_number_of_keys())
+                .sum::<usize>()
+    }
+
     pub fn convert_unicode_to_gxt_in_place(&self, str_buf: &mut [u16], is_fallthrough: bool) {
         let tilde = '~' as u16;
         let mut is_tag = false;
