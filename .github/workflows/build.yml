@@ -1,0 +1,118 @@
+name: Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Tag name for the release (e.g., v1.0.0)
+        required: true
+        type: string
+      prerelease:
+        description: Mark as pre-release
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main, master]
+    tags: [v*]
+    paths-ignore:
+      - README.md
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_name: gxt-linux-x86_64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_name: gxt-windows-x86_64.zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset_name: gxt-macos-arm64.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset_name: gxt-macos-x86_64.tar.gz
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package files (Unix)
+        if: matrix.os != 'windows-latest'
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/gxt dist/
+          cp -r tables dicts dist/
+          tar -czvf ${{ matrix.asset_name }} -C dist .
+
+      - name: Package files (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item "target/${{ matrix.target }}/release/gxt.exe" -Destination "dist/"
+          Copy-Item "tables", "dicts" -Destination "dist/" -Recurse
+          Compress-Archive -Path "dist/*" -DestinationPath "${{ matrix.asset_name }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset_name }}
+          path: ${{ matrix.asset_name }}
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Move 'latest' tag on branch push
+        if: github.ref_type == 'branch' && github.event_name == 'push'
+        uses: actions/checkout@v7
+
+      - name: Force-update 'latest' Git tag
+        if: github.ref_type == 'branch' && github.event_name == 'push'
+        run: |
+          git tag -f latest
+          git push -f origin latest
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'latest' }}
+          name: ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'Latest Build' }}
+          generate_release_notes: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+          files: release-assets/*
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || github.ref_type != 'tag' || contains(github.ref_name, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
