@@ -125,7 +125,7 @@ struct CommonArgs {
     #[arg(long = "game", value_enum)]
     game: Option<GamePreset>,
 
-    /// Path to the generated GXT/TXT file (or output directory when --split is used)
+    /// Path to the generated file, or an output directory to split GXT tables into separate TXT files
     #[arg(short = 'o', required = true)]
     output: PathBuf,
 
@@ -188,10 +188,6 @@ struct DecompileArgs {
 
     #[command(flatten)]
     common: CommonArgs,
-
-    /// Split each GXT table into a separate TXT file inside the output directory specified by -o
-    #[arg(long = "split")]
-    split_tables: bool,
 
     /// GXT file of an untranslated text to add comments of the original text to each line
     #[arg(long = "original-i", value_name = "INPUT_FILE")]
@@ -279,7 +275,6 @@ struct DecompileConfig {
     gxt_file: PathBuf,
     output_path: PathBuf,
     format: GxtFormat,
-    split_tables: bool,
     original: Option<OriginalGxtConfig>,
     sort_by_original: bool,
 }
@@ -366,7 +361,6 @@ impl From<DecompileArgs> for DecompileConfig {
             gxt_file: args.input,
             output_path: args.common.output,
             format,
-            split_tables: args.split_tables,
             original,
             sort_by_original: args.original_sort,
         }
@@ -387,6 +381,12 @@ fn build_container(
 
     container.add_fallthrough_keys(fallthrough_keys);
     Ok(container)
+}
+
+fn is_output_dir(path: &Path) -> bool {
+    path.is_dir()
+        || path.to_str().is_some_and(|s| s.ends_with(['/', '\\']))
+        || path.extension().is_none()
 }
 
 fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
@@ -426,7 +426,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
         return Err(format!("ERROR: Failed to read GXT file {}.", cfg.gxt_file.display()).into());
     }
 
-    let written = if cfg.split_tables {
+    let written = if is_output_dir(&cfg.output_path) {
         std::fs::create_dir_all(&cfg.output_path)?;
 
         write_txt_split(
