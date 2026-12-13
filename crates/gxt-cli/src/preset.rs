@@ -1,7 +1,7 @@
-use std::{env, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::ValueEnum;
-use gxt_core::KeyType;
+use gxt_core::{KeyType, utils::get_application_path};
 
 use crate::{GxtFormat, HeaderType};
 
@@ -127,8 +127,5 @@ fn resolve_preset_table(rel_path: &str) -> PathBuf {
         return path;
     }
 
-    env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(rel_path)))
-        .unwrap_or(path)
+    get_application_path().join(rel_path)
 }
