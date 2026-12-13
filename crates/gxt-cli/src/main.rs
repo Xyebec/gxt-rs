@@ -4,10 +4,13 @@ use std::env;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::rc::Rc;
 
 use clap::builder::{BoolishValueParser, PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, Parser, value_parser};
-use gxt_core::{Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags};
+use gxt_core::hash::HashDictionary;
+use gxt_core::string_container::KeyDictionary;
+use gxt_core::{Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags};
 use gxt_txt::writer::write_txt_split;
 use gxt_txt::{TxtParseOptions, parse_txt_files_into_container, write_txt};
 
@@ -189,6 +192,10 @@ struct DecompileArgs {
     #[command(flatten)]
     common: CommonArgs,
 
+    /// Dictionary file for resolving hashed keys (CRC32/Jenkins)
+    #[arg(long = "dict", value_name = "DICT_FILE")]
+    dict_file: Option<PathBuf>,
+
     /// GXT file of an untranslated text to add comments of the original text to each line
     #[arg(long = "original-i", value_name = "INPUT_FILE")]
     original_input: Option<PathBuf>,
@@ -196,6 +203,10 @@ struct DecompileArgs {
     /// Charset table used for the untranslated GXT
     #[arg(long = "original-t", value_name = "TABLE_FILE")]
     original_table: Option<PathBuf>,
+
+    /// Dictionary file for resolving hashed keys in the untranslated GXT
+    #[arg(long = "original-dict", value_name = "DICT_FILE")]
+    original_dict_file: Option<PathBuf>,
 
     /// Type of keys used in the untranslated GXT (defaults to -k)
     #[arg(long = "original-k", value_name = "KEY_TYPE")]
@@ -267,6 +278,7 @@ struct OriginalGxtConfig {
     key_type: KeyType,
     is_wide: bool,
     table_file: Option<PathBuf>,
+    dict_file: Option<PathBuf>,
     fallthrough_keys: Vec<String>,
     endian: Endian,
 }
@@ -275,6 +287,7 @@ struct DecompileConfig {
     gxt_file: PathBuf,
     output_path: PathBuf,
     format: GxtFormat,
+    dict_file: Option<PathBuf>,
     original: Option<OriginalGxtConfig>,
     sort_by_original: bool,
 }
@@ -345,6 +358,7 @@ impl From<DecompileArgs> for DecompileConfig {
             key_type: args.original_key_type.unwrap_or(format.key_type),
             is_wide: args.original_wide.unwrap_or(format.is_wide),
             table_file: args.original_table,
+            dict_file: args.original_dict_file,
             fallthrough_keys: args
                 .original_fallthrough_keys
                 .into_iter()
@@ -361,6 +375,7 @@ impl From<DecompileArgs> for DecompileConfig {
             gxt_file: args.input,
             output_path: args.common.output,
             format,
+            dict_file: args.dict_file,
             original,
             sort_by_original: args.original_sort,
         }
@@ -384,6 +399,81 @@ fn build_container(
     Ok(container)
 }
 
+pub fn get_application_path() -> PathBuf {
+    env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn load_dictionary_for_container(container: &mut StringContainer, custom_path: Option<&Path>) {
+    let default_rel = match container.key_type {
+        KeyType::Crc32 => Some("dicts/crc32_dictionary.txt"),
+        KeyType::Jenkins => Some("dicts/jenkins_dictionary.txt"),
+        _ => None,
+    };
+
+    let Some(rel_path) = default_rel else {
+        return;
+    };
+
+    let path = match custom_path {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let p = PathBuf::from(rel_path);
+            if p.exists() {
+                p
+            } else {
+                get_application_path().join(p)
+            }
+        }
+    };
+
+    if !path.exists() {
+        eprintln!(
+            "Warning: Dictionary '{}' not found, hashed keys will be formatted as hex",
+            path.display()
+        );
+        return;
+    }
+
+    match container.key_type {
+        KeyType::Crc32 => match HashDictionary::<Crc32>::from_file(&path) {
+            Ok(dict) => {
+                println!(
+                    "Dictionary '{}' loaded ({} entries)",
+                    path.display(),
+                    dict.len()
+                );
+                container.set_dictionary(KeyDictionary::Crc32(Rc::new(dict)));
+            }
+            Err(e) => eprintln!(
+                "Warning: Failed to read dictionary '{}': {}",
+                path.display(),
+                e
+            ),
+        },
+        KeyType::Jenkins => {
+            match gxt_core::hash::HashDictionary::<gxt_core::hash::Jenkins>::from_file(&path) {
+                Ok(dict) => {
+                    println!(
+                        "Dictionary '{}' loaded ({} entries)",
+                        path.display(),
+                        dict.len()
+                    );
+                    container.set_dictionary(KeyDictionary::Jenkins(Rc::new(dict)));
+                }
+                Err(e) => eprintln!(
+                    "Warning: Failed to read dictionary '{}': {}",
+                    path.display(),
+                    e
+                ),
+            }
+        }
+        _ => {}
+    }
+}
+
 fn is_output_dir(path: &Path) -> bool {
     path.is_dir()
         || path.to_str().is_some_and(|s| s.ends_with(['/', '\\']))
@@ -400,6 +490,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
         cfg.format.table_file.as_deref(),
         &cfg.format.fallthrough_keys,
     )?;
+    load_dictionary_for_container(&mut container, cfg.dict_file.as_deref());
 
     let mut orig_container = if let Some(ref orig) = cfg.original {
         println!("Loading original GXT '{}'...", orig.gxt_file.display());
@@ -411,6 +502,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
             orig.table_file.as_deref(),
             &orig.fallthrough_keys,
         )?;
+        load_dictionary_for_container(&mut c2, orig.dict_file.as_deref());
 
         if !c2.read_gxt(&orig.gxt_file, orig.endian) {
             return Err(format!(

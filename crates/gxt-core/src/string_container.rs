@@ -4,14 +4,16 @@ use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::rc::Rc;
 use std::str::FromStr;
 
 use crate::conversion_table::ConversionTable;
 use crate::data_container::DataStorage;
-use crate::hash::UNREACHABLE_ID_KEY;
+use crate::hash::{HashDictionary, UNREACHABLE_ID_KEY};
 use crate::key_char::TableName;
 use crate::key_container::KeyStorage;
 use crate::utils::{Endian, read_u32_endian, write_u16_endian, write_u32_endian};
+use crate::{Crc32, Jenkins};
 
 pub type U16String = Vec<u16>;
 
@@ -194,6 +196,12 @@ impl Table {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum KeyDictionary {
+    Crc32(Rc<HashDictionary<Crc32>>),
+    Jenkins(Rc<HashDictionary<Jenkins>>),
+}
+
 pub struct StringContainer {
     pub key_type: KeyType,
     pub is_wide: bool,
@@ -202,6 +210,7 @@ pub struct StringContainer {
     pub mission_tables: Vec<(TableName, Table)>,
     pub main_table: Table,
     pub conversion_table: ConversionTable,
+    pub dictionary: Option<KeyDictionary>,
 }
 
 impl StringContainer {
@@ -214,6 +223,25 @@ impl StringContainer {
             mission_tables: Vec::new(),
             main_table: Table::new(key_type, is_wide),
             conversion_table: ConversionTable::new(),
+            dictionary: None,
+        }
+    }
+
+    pub fn set_dictionary(&mut self, dict: KeyDictionary) {
+        Self::apply_dictionary_to_table_inner(&mut self.main_table, Some(&dict));
+        for (_, tbl) in &mut self.mission_tables {
+            Self::apply_dictionary_to_table_inner(tbl, Some(&dict));
+        }
+        self.dictionary = Some(dict);
+    }
+
+    fn apply_dictionary_to_table_inner(table: &mut Table, dict: Option<&KeyDictionary>) {
+        match dict {
+            Some(KeyDictionary::Crc32(d)) => table.keys.set_crc32_dictionary(Some(Rc::clone(d))),
+            Some(KeyDictionary::Jenkins(d)) => {
+                table.keys.set_jenkins_dictionary(Some(Rc::clone(d)))
+            }
+            None => {}
         }
     }
 
@@ -348,8 +376,9 @@ impl StringContainer {
             return &mut self.mission_tables[pos].1;
         }
 
-        self.mission_tables
-            .push((*name, Table::new(self.key_type, self.is_wide)));
+        let mut tbl = Table::new(self.key_type, self.is_wide);
+        Self::apply_dictionary_to_table_inner(&mut tbl, self.dictionary.as_ref());
+        self.mission_tables.push((*name, tbl));
         &mut self.mission_tables.last_mut().unwrap().1
     }
 
@@ -519,6 +548,7 @@ impl StringContainer {
                         }
 
                         let mut tbl = Table::new(self.key_type, self.is_wide);
+                        Self::apply_dictionary_to_table_inner(&mut tbl, self.dictionary.as_ref());
                         if tbl.read(&mut r, endian).is_err() {
                             return false;
                         }

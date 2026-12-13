@@ -1,16 +1,19 @@
 use std::cmp::Ordering;
 use std::io::{Read, Write};
+use std::rc::Rc;
 
-use crate::hash::{HashCrc32, HashJenkins};
+use crate::hash::{HashCrc32, HashDictionary, HashJenkins};
 use crate::key_char::{KeyChar8, KeyChar16, KeyCharWithTime8, KeyCharWithTime12};
 use crate::string_container::KeyType;
 use crate::utils::{Endian, read_u32_endian, write_u32_endian};
+use crate::{Crc32, Jenkins};
 
 pub trait GxtKey: Ord + Clone + Default + 'static {
     const KEY_SIZE: usize;
+    type Context: Clone + Default;
 
     fn from_u16_slice(s: &[u16]) -> Self;
-    fn to_u16_vec(&self) -> Vec<u16>;
+    fn to_u16_vec(&self, ctx: &Self::Context) -> Vec<u16>;
     fn read_from<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<Self>;
     fn write_to<W: Write + ?Sized>(&self, w: &mut W, endian: Endian) -> std::io::Result<()>;
 }
@@ -41,6 +44,7 @@ impl<K: GxtKey> PartialOrd for TableEntry<K> {
 pub struct TypedKeyList<K: GxtKey> {
     keys: Vec<TableEntry<K>>,
     is_sorted_by_keys: bool,
+    context: K::Context,
 }
 
 impl<K: GxtKey> Default for TypedKeyList<K> {
@@ -54,7 +58,12 @@ impl<K: GxtKey> TypedKeyList<K> {
         Self {
             keys: Vec::new(),
             is_sorted_by_keys: false,
+            context: K::Context::default(),
         }
+    }
+
+    pub fn set_context(&mut self, ctx: K::Context) {
+        self.context = ctx;
     }
 
     pub fn get_key_offset_typed(&mut self, k: &K) -> u32 {
@@ -84,7 +93,7 @@ impl<K: GxtKey> TypedKeyList<K> {
 
     fn get_key(&self, index: usize) -> (Vec<u16>, u32) {
         let entry = &self.keys[index];
-        (entry.key.to_u16_vec(), entry.offset)
+        (entry.key.to_u16_vec(&self.context), entry.offset)
     }
 
     fn get_number_of_keys(&self) -> usize {
@@ -104,8 +113,8 @@ impl<K: GxtKey> TypedKeyList<K> {
             other.sort_by_keys();
 
             self.keys.sort_by(|l, r| {
-                let l_off = other.get_key_offset(&l.key.to_u16_vec());
-                let r_off = other.get_key_offset(&r.key.to_u16_vec());
+                let l_off = other.get_key_offset(&l.key.to_u16_vec(&self.context));
+                let r_off = other.get_key_offset(&r.key.to_u16_vec(&self.context));
                 if l_off == u32::MAX && r_off == u32::MAX {
                     l.offset.cmp(&r.offset)
                 } else {
@@ -215,6 +224,18 @@ impl KeyStorage {
             KeyType::Char8Time => Self::Char8Time(TypedKeyList::new()),
             KeyType::Char12Time => Self::Char12Time(TypedKeyList::new()),
             KeyType::None => panic!("Cannot create KeyStorage with KeyType::None"),
+        }
+    }
+
+    pub fn set_crc32_dictionary(&mut self, dict: Option<Rc<HashDictionary<Crc32>>>) {
+        if let Self::Crc32(list) = self {
+            list.set_context(dict);
+        }
+    }
+
+    pub fn set_jenkins_dictionary(&mut self, dict: Option<Rc<HashDictionary<Jenkins>>>) {
+        if let Self::Jenkins(list) = self {
+            list.set_context(dict);
         }
     }
 

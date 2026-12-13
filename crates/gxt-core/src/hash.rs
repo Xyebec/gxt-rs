@@ -1,21 +1,16 @@
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::marker::PhantomData;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::Path;
+use std::rc::Rc;
 
 use crate::key_container::GxtKey;
-use crate::utils::{
-    Encoding, Endian, get_application_path, read_file_to_string, read_u32_endian, write_u32_endian,
-};
+use crate::utils::{Encoding, Endian, read_file_to_string, read_u32_endian, write_u32_endian};
 
 pub const UNREACHABLE_ID_KEY: &str = "UNREACHABLE_ID_KEY";
 
 pub trait HashAlgorithm: Ord + Clone + Default + 'static {
-    const DICTIONARY_PATH: &'static str;
-
     fn hash_bytes<I: IntoIterator<Item = u8>>(iter: I) -> u32;
-    fn dictionary() -> &'static HashMap<u32, Vec<u16>>;
 
     fn get_hash_str(s: &str) -> u32 {
         Self::hash_bytes(s.bytes())
@@ -26,13 +21,72 @@ pub trait HashAlgorithm: Ord + Clone + Default + 'static {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct HashDictionary<A: HashAlgorithm> {
+    map: HashMap<u32, Vec<u16>>,
+    _marker: PhantomData<A>,
+}
+
+impl<A: HashAlgorithm> Default for HashDictionary<A> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<A: HashAlgorithm> HashDictionary<A> {
+    pub fn new() -> Self {
+        let mut map = HashMap::new();
+        map.insert(
+            A::get_hash_str(UNREACHABLE_ID_KEY),
+            UNREACHABLE_ID_KEY.encode_utf16().collect(),
+        );
+        Self {
+            map,
+            _marker: PhantomData,
+        }
+    }
+
+    pub fn from_str(content: &str) -> Self {
+        let mut dict = Self::new();
+        for line in content.lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                dict.insert(line);
+            }
+        }
+        dict
+    }
+
+    pub fn from_file(path: impl AsRef<Path>) -> io::Result<Self> {
+        let content = read_file_to_string(path.as_ref(), Encoding::Utf8)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        Ok(Self::from_str(&content))
+    }
+
+    pub fn insert(&mut self, key: &str) {
+        self.map
+            .entry(A::get_hash_str(key))
+            .or_insert_with(|| key.encode_utf16().collect());
+    }
+
+    pub fn get(&self, hash: u32) -> Option<&[u16]> {
+        self.map.get(&hash).map(Vec::as_slice)
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
 /// Case-insensitive CRC-32/JAMCRC with null-terminated ASCII strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Crc32;
 
 impl HashAlgorithm for Crc32 {
-    const DICTIONARY_PATH: &'static str = "dicts/crc32_dictionary.txt";
-
     fn hash_bytes<I: IntoIterator<Item = u8>>(iter: I) -> u32 {
         iter.into_iter()
             .take_while(|&b| b != 0)
@@ -40,11 +94,6 @@ impl HashAlgorithm for Crc32 {
                 let idx = ((crc ^ (b.to_ascii_uppercase() as u32)) & 0xFF) as usize;
                 (crc >> 8) ^ CRC32_TABLE[idx]
             })
-    }
-
-    fn dictionary() -> &'static HashMap<u32, Vec<u16>> {
-        static DICT: OnceLock<HashMap<u32, Vec<u16>>> = OnceLock::new();
-        DICT.get_or_init(read_dictionary::<Self>)
     }
 }
 
@@ -88,8 +137,6 @@ const CRC32_TABLE: [u32; 256] = [
 pub struct Jenkins;
 
 impl HashAlgorithm for Jenkins {
-    const DICTIONARY_PATH: &'static str = "dicts/jenkins_dictionary.txt";
-
     fn hash_bytes<I: IntoIterator<Item = u8>>(iter: I) -> u32 {
         let mut hash = iter
             .into_iter()
@@ -103,44 +150,6 @@ impl HashAlgorithm for Jenkins {
         hash ^= hash >> 11;
         hash.wrapping_add(hash << 15)
     }
-
-    fn dictionary() -> &'static HashMap<u32, Vec<u16>> {
-        static DICT: OnceLock<HashMap<u32, Vec<u16>>> = OnceLock::new();
-        DICT.get_or_init(read_dictionary::<Self>)
-    }
-}
-
-fn read_dictionary<A: HashAlgorithm>() -> HashMap<u32, Vec<u16>> {
-    let mut dictionary = HashMap::new();
-    let mut path = PathBuf::from(A::DICTIONARY_PATH);
-
-    if !path.exists() && !path.is_absolute() {
-        path = get_application_path().join(&path);
-    }
-
-    if !path.exists() {
-        eprintln!("Couldn't load dictionary {}", path.display());
-        return dictionary;
-    }
-
-    dictionary.insert(
-        A::get_hash_str(UNREACHABLE_ID_KEY),
-        UNREACHABLE_ID_KEY.encode_utf16().collect(),
-    );
-
-    match read_file_to_string(&path, Encoding::Utf8) {
-        Ok(content) => {
-            for line in content.lines() {
-                dictionary
-                    .entry(A::get_hash_str(line))
-                    .or_insert_with(|| line.encode_utf16().collect());
-            }
-            println!("Dictionary {} loaded", path.display());
-        }
-        Err(err) => eprintln!("Failed to read dictionary {}: {}", path.display(), err),
-    }
-
-    dictionary
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -167,9 +176,9 @@ impl<A: HashAlgorithm> Hash<A> {
         Self::new(A::get_hash_u16(s))
     }
 
-    pub fn to_u16_vec(&self) -> Vec<u16> {
-        if let Some(found) = A::dictionary().get(&self.value) {
-            return found.clone();
+    pub fn to_u16_vec(&self, dict: Option<&HashDictionary<A>>) -> Vec<u16> {
+        if let Some(found) = dict.and_then(|d| d.get(self.value)) {
+            return found.to_vec();
         }
         format!("#{:08X}", self.value).encode_utf16().collect()
     }
@@ -177,13 +186,14 @@ impl<A: HashAlgorithm> Hash<A> {
 
 impl<A: HashAlgorithm> GxtKey for Hash<A> {
     const KEY_SIZE: usize = 4;
+    type Context = Option<Rc<HashDictionary<A>>>;
 
     fn from_u16_slice(s: &[u16]) -> Self {
         Self::from_u16_slice(s)
     }
 
-    fn to_u16_vec(&self) -> Vec<u16> {
-        self.to_u16_vec()
+    fn to_u16_vec(&self, ctx: &Self::Context) -> Vec<u16> {
+        self.to_u16_vec(ctx.as_deref())
     }
 
     fn read_from<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<Self> {

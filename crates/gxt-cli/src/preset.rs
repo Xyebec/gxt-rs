@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use clap::ValueEnum;
-use gxt_core::{KeyType, utils::get_application_path};
+use gxt_core::KeyType;
 
-use crate::{GxtFormat, HeaderType};
+use crate::{GxtFormat, HeaderType, get_application_path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum GamePreset {

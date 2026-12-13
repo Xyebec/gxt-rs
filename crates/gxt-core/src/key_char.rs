@@ -59,12 +59,13 @@ impl<const N: usize> KeyChar<N> {
 
 impl<const N: usize> GxtKey for KeyChar<N> {
     const KEY_SIZE: usize = N;
+    type Context = ();
 
     fn from_u16_slice(s: &[u16]) -> Self {
         Self::from_u16_slice(s)
     }
 
-    fn to_u16_vec(&self) -> Vec<u16> {
+    fn to_u16_vec(&self, _ctx: &Self::Context) -> Vec<u16> {
         (*self).to_u16_vec()
     }
 
@@ -206,12 +207,13 @@ impl<const N: usize> PartialOrd for KeyCharWithTime<N> {
 
 impl<const N: usize> GxtKey for KeyCharWithTime<N> {
     const KEY_SIZE: usize = N + 4; // Char array (N) + i32 time (4)
+    type Context = ();
 
     fn from_u16_slice(s: &[u16]) -> Self {
         Self::from_u16_slice(s)
     }
 
-    fn to_u16_vec(&self) -> Vec<u16> {
+    fn to_u16_vec(&self, _ctx: &Self::Context) -> Vec<u16> {
         (*self).to_u16_vec()
     }
 

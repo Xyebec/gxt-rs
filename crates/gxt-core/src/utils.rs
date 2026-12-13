@@ -1,7 +1,7 @@
 use std::error::Error;
+use std::fmt;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::{env, fmt};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endian {
@@ -44,13 +44,6 @@ impl TryFrom<u32> for Encoding {
             _ => Err(UnsupportedCodepageError(codepage)),
         }
     }
-}
-
-pub fn get_application_path() -> PathBuf {
-    env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn read_u32_endian<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<u32> {
