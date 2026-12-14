@@ -87,19 +87,14 @@ impl<C: GxtChar> DataContainerImpl<C> {
     }
 
     fn get_string(&self, offset: u32) -> Vec<u16> {
-        let mut idx = (offset as usize) / C::CHAR_SIZE;
-        let mut out = Vec::new();
-
-        while idx < self.data.len() {
-            let ch = self.data[idx];
-            if ch == C::ZERO {
-                break;
-            }
-            out.push(ch.to_u16());
-            idx += 1;
-        }
-
-        out
+        let idx = (offset as usize) / C::CHAR_SIZE;
+        self.data
+            .get(idx..)
+            .into_iter()
+            .flatten()
+            .take_while(|&&ch| ch != C::ZERO)
+            .map(|&ch| ch.to_u16())
+            .collect()
     }
 
     fn get_all_strings_offsets(&self) -> HashSet<u32> {
