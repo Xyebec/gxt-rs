@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::fmt;
 use std::io::{Read, Write};
 
 use crate::key_container::GxtKey;
@@ -114,6 +115,12 @@ impl TableName {
 impl<T: AsRef<[u8]>> From<T> for TableName {
     fn from(value: T) -> Self {
         Self(KeyChar8::from_bytes(value.as_ref()))
+    }
+}
+
+impl fmt::Display for TableName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
