@@ -140,7 +140,7 @@ impl<C: GxtChar> DataContainerImpl<C> {
         }
 
         let num_of_chars = byte_len / C::CHAR_SIZE;
-        let mut loaded = Vec::with_capacity(num_of_chars);
+        let mut loaded = Vec::with_capacity(num_of_chars.min(65_536));
         for _ in 0..num_of_chars {
             loaded.push(C::read_from(r, endian)?);
         }
