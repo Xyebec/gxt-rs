@@ -45,7 +45,7 @@ pub fn remove_returns_and_comments(s: &str) -> Result<String, Box<dyn Error>> {
 
 pub fn preprocess_txt_str(raw: &str) -> Result<String, Box<dyn Error>> {
     // Trim only ASCII whitespace to match original logic
-    let mut content = raw.trim_matches([' ', '\r', '\n', '\t']);
+    let mut content = raw.trim_ascii();
 
     if let Some(rest) = content.strip_prefix("start") {
         let first_key = rest.find('[').ok_or("No keys found after 'start' block")?;
