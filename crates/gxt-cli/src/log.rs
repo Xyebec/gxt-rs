@@ -1,11 +1,29 @@
 use std::{
     io::IsTerminal,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
-pub static QUIET: AtomicBool = AtomicBool::new(false);
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Error = 0,
+    Warn = 1,
+    Info = 2,
+    Debug = 3,
+}
+
+static MAX_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 pub static COLOR_STDOUT: AtomicBool = AtomicBool::new(false);
 pub static COLOR_STDERR: AtomicBool = AtomicBool::new(false);
+
+pub fn set_level(level: Level) {
+    MAX_LEVEL.store(level as u8, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn enabled(level: Level) -> bool {
+    level as u8 <= MAX_LEVEL.load(Ordering::Relaxed)
+}
 
 pub fn setup_terminal() {
     let vt_enabled = init_console();
@@ -61,9 +79,22 @@ fn init_console() -> bool {
 }
 
 #[macro_export]
+macro_rules! debug {
+    ($($arg:tt)*) => {
+        if $crate::log::enabled($crate::log::Level::Debug) {
+            if $crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
+                println!("\x1b[90m[DEBUG] {}\x1b[0m", format_args!($($arg)*));
+            } else {
+                println!("[DEBUG] {}", format_args!($($arg)*));
+            }
+        }
+    };
+}
+
+#[macro_export]
 macro_rules! info {
     ($($arg:tt)*) => {
-        if !crate::log::QUIET.load(::std::sync::atomic::Ordering::Relaxed) {
+        if $crate::log::enabled($crate::log::Level::Info) {
             if crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
                 println!("  \x1b[36m>\x1b[0m {}", format_args!($($arg)*));
             } else {
@@ -76,7 +107,7 @@ macro_rules! info {
 #[macro_export]
 macro_rules! success {
     ($($arg:tt)*) => {
-        if !crate::log::QUIET.load(::std::sync::atomic::Ordering::Relaxed) {
+        if $crate::log::enabled($crate::log::Level::Info) {
             if crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
                 println!("\x1b[1;32m[OK]\x1b[0m \x1b[1m{}\x1b[0m", format_args!($($arg)*));
             } else {
@@ -89,7 +120,7 @@ macro_rules! success {
 #[macro_export]
 macro_rules! warn {
     ($($arg:tt)*) => {
-        if !crate::log::QUIET.load(::std::sync::atomic::Ordering::Relaxed) {
+        if $crate::log::enabled($crate::log::Level::Warn) {
             if crate::log::COLOR_STDERR.load(::std::sync::atomic::Ordering::Relaxed) {
                 eprintln!("  \x1b[1;33m[WARN]\x1b[0m \x1b[33m{}\x1b[0m", format_args!($($arg)*));
             } else {
@@ -102,7 +133,7 @@ macro_rules! warn {
 #[macro_export]
 macro_rules! error_msg {
     ($($arg:tt)*) => {
-        if crate::log::COLOR_STDERR.load(::std::sync::atomic::Ordering::Relaxed) {
+        if $crate::log::enabled($crate::log::Level::Error) {
             eprintln!("\x1b[1;31m[ERROR]\x1b[0m {}", format_args!($($arg)*));
         } else {
             eprintln!("[ERROR] {}", format_args!($($arg)*));

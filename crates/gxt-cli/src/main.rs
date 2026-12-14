@@ -8,7 +8,6 @@ use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 
 use clap::builder::{BoolishValueParser, PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, value_parser};
@@ -19,7 +18,7 @@ use gxt_txt::{
     TxtParseOptions, parse_txt_sources_into_container, write_txt_split_with, write_txt_to_writer,
 };
 
-use crate::log::{QUIET, setup_terminal};
+use crate::log::{Level, setup_terminal};
 use crate::preset::{GamePreset, load_all_presets, preset_value_parser};
 
 #[derive(Clone, Debug)]
@@ -116,6 +115,10 @@ struct CliArgs {
     /// Suppress informational output
     #[arg(short = 'q', long = "quiet", global = true)]
     quiet: bool,
+
+    /// Enable verbose debug output
+    #[arg(short = 'v', long = "verbose", global = true)]
+    verbose: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -440,6 +443,10 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
     };
 
     let Some(rel_path) = default_rel else {
+        debug!(
+            "Key type {:?} does not require a hash dictionary",
+            container.converter.key_type
+        );
         return;
     };
 
@@ -447,6 +454,7 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
         Some(p) => p.to_path_buf(),
         None => resolve_asset_path(rel_path),
     };
+    debug!("Resolving dictionary at '{}'", path.display());
 
     if !path.exists() {
         warn!(
@@ -535,6 +543,8 @@ fn save_gxt_to_file(
 
 fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
     info!("Decompiling '{}'...", cfg.gxt_file.display());
+    debug!("Format config: {:?}", cfg.format);
+    debug!("Sort by original: {}", cfg.sort_by_original);
 
     let mut container = build_container(
         cfg.format.key_type,
@@ -547,6 +557,10 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
 
     let mut orig_container = if let Some(ref orig) = cfg.original {
         info!("Loading original GXT '{}'...", orig.gxt_file.display());
+        debug!(
+            "Original GXT config: key_type={:?}, is_wide={}, endian={:?}, table={:?}, fallthrough={:?}",
+            orig.key_type, orig.is_wide, orig.endian, orig.table_file, orig.fallthrough_keys
+        );
 
         let mut c2 = build_container(
             orig.key_type,
@@ -564,6 +578,13 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
             )
         })?;
 
+        info!(
+            "Loaded {} original table(s) ({} keys)",
+            c2.total_tables(),
+            c2.total_keys()
+        );
+        log_table_stats(&c2);
+
         Some(c2)
     } else {
         None
@@ -577,6 +598,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
         container.total_tables(),
         container.total_keys()
     );
+    log_table_stats(&container);
 
     if is_output_dir(&cfg.output_path) {
         info!(
@@ -635,6 +657,11 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
         cfg.txt_files.len(),
         cfg.output_file.display()
     );
+    debug!("Format config: {:?}", cfg.format);
+    debug!(
+        "Compile options: encoding={:?}, special_tagging={}, lang_id='{}'",
+        cfg.encoding, cfg.special_tagging, cfg.lang_id
+    );
 
     let mut container = build_container(
         cfg.format.key_type,
@@ -653,6 +680,7 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
     info!("Parsing TXT files...");
     let mut sources = Vec::with_capacity(cfg.txt_files.len());
     for path in &cfg.txt_files {
+        debug!("Opening TXT file '{}'", path.display());
         let label = path.display().to_string();
         let file =
             File::open(path).map_err(|e| format!("Failed to open TXT file '{}': {e}", label))?;
@@ -667,7 +695,7 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
     );
 
     if cfg.format.sort_tables {
-        info!("Sorting mission tables...");
+        debug!("Sorting mission tables...");
         container.sort_mission_tables();
     }
 
@@ -676,6 +704,7 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
         header_type: cfg.format.header_type,
         sort_main_table_keys: cfg.format.sort_main,
     };
+    debug!("Write flags: {:?}", flags);
 
     log_table_stats(&container);
     info!("Writing GXT to '{}'...", cfg.output_file.display());
@@ -691,13 +720,13 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
 }
 
 fn log_table_stats(container: &StringContainer) {
-    info!(
+    debug!(
         "Table MAIN has {} keys",
         container.main_table.keys.get_number_of_keys()
     );
 
     for (name, tbl) in &container.mission_tables {
-        info!(
+        debug!(
             "Table {} has {} keys",
             name.as_str(),
             tbl.keys.get_number_of_keys()
@@ -721,7 +750,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     let matches = cmd.get_matches();
     let args = CliArgs::from_arg_matches(&matches)?;
 
-    QUIET.store(args.quiet, Ordering::Relaxed);
+    let log_level = if args.quiet {
+        Level::Error
+    } else if args.verbose {
+        Level::Debug
+    } else {
+        Level::Info
+    };
+    log::set_level(log_level);
 
     info!(
         "GXT Compiler/Decompiler {} (original by Sergeanur)",
