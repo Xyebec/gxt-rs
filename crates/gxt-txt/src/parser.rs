@@ -43,37 +43,69 @@ pub fn remove_returns_and_comments(s: &str) -> Result<String, Box<dyn Error>> {
     Ok(out)
 }
 
-pub fn read_and_preprocess_txt(
-    filename: &Path,
-    suggested_encoding: Encoding,
-) -> Result<String, Box<dyn Error>> {
-    let raw = read_file_to_string(filename, suggested_encoding)?;
+pub fn preprocess_txt_str(raw: &str) -> Result<String, Box<dyn Error>> {
     // Trim only ASCII whitespace to match original logic
     let mut content = raw.trim_matches([' ', '\r', '\n', '\t']);
 
     if let Some(rest) = content.strip_prefix("start") {
-        let first_key = rest
-            .find('[')
-            .ok_or_else(|| format!("File '{}' has no keys", filename.display()))?;
+        let first_key = rest.find('[').ok_or("No keys found after 'start' block")?;
 
-        let end_pos = rest.find("end").ok_or_else(|| {
-            format!(
-                "Couldn't find 'end' for the 'start' block in file '{}'",
-                filename.display()
-            )
-        })?;
+        let end_pos = rest
+            .find("end")
+            .ok_or("Couldn't find 'end' for the 'start' block")?;
 
         if end_pos > first_key {
-            return Err(format!(
-                "'end' for the 'start' block is located after the first key in file '{}', this is wrong",
-                filename.display()
-            ).into());
+            return Err("'end' for the 'start' block is located after the first key".into());
         }
 
         content = &rest[end_pos + 3..];
     }
 
     remove_returns_and_comments(content)
+}
+
+pub fn parse_txt_str_into_container(
+    raw: &str,
+    container: &mut StringContainer,
+    opts: &TxtParseOptions,
+) -> Result<(), Box<dyn Error>> {
+    let preprocessed = preprocess_txt_str(raw)?;
+    parse_preprocessed_chunks(&preprocessed, container, opts)
+}
+
+pub fn read_and_preprocess_txt(
+    filename: &Path,
+    suggested_encoding: Encoding,
+) -> Result<String, Box<dyn Error>> {
+    let raw = read_file_to_string(filename, suggested_encoding)?;
+    preprocess_txt_str(&raw).map_err(|e| format!("In file '{}': {}", filename.display(), e).into())
+}
+
+fn parse_preprocessed_chunks(
+    content: &str,
+    container: &mut StringContainer,
+    opts: &TxtParseOptions,
+) -> Result<(), Box<dyn Error>> {
+    let Some(first_bracket) = content.find('[') else {
+        return Ok(());
+    };
+
+    let mut chunks = content[first_bracket..].split('[').skip(1).peekable();
+    while let Some(chunk) = chunks.next() {
+        let Some((raw_key, text_part)) = chunk.split_once(']') else {
+            let preview: String = chunk.chars().take(15).collect();
+            return Err(format!("Didn't find closing key bracket near [{}", preview).into());
+        };
+
+        #[cfg(feature = "legacy-compat")]
+        if chunks.peek().is_none() {
+            break;
+        }
+
+        process_chunk(raw_key, text_part, container, opts);
+    }
+
+    Ok(())
 }
 
 fn process_chunk(
@@ -122,22 +154,7 @@ pub fn parse_txt_files_into_container<P: AsRef<Path>>(
         for path in files {
             combined.push_str(&read_and_preprocess_txt(path.as_ref(), opts.encoding)?);
         }
-
-        let first_bracket = combined.find('[').unwrap_or(combined.len());
-        let mut chunks = combined[first_bracket..].split('[').skip(1).peekable();
-        while let Some(chunk) = chunks.next() {
-            let Some((raw_key, text_part)) = chunk.split_once(']') else {
-                let preview: String = chunk.chars().take(15).collect();
-                return Err(format!("Didn't find closing key bracket near [{}", preview).into());
-            };
-
-            if chunks.peek().is_none() {
-                break;
-            }
-
-            process_chunk(raw_key, text_part, container, opts);
-        }
-        return Ok(());
+        parse_preprocessed_chunks(&combined, container, opts)
     }
 
     #[cfg(not(feature = "legacy-compat"))]
@@ -145,24 +162,8 @@ pub fn parse_txt_files_into_container<P: AsRef<Path>>(
         for path in files {
             let path_ref = path.as_ref();
             let content = read_and_preprocess_txt(path_ref, opts.encoding)?;
-
-            let Some(first_bracket) = content.find('[') else {
-                continue;
-            };
-
-            for chunk in content[first_bracket..].split('[').skip(1) {
-                let Some((raw_key, text_part)) = chunk.split_once(']') else {
-                    let preview: String = chunk.chars().take(15).collect();
-                    return Err(format!(
-                        "Didn't find closing key bracket near [{} in file '{}'",
-                        preview,
-                        path_ref.display()
-                    )
-                    .into());
-                };
-
-                process_chunk(raw_key, text_part, container, opts);
-            }
+            parse_preprocessed_chunks(&content, container, opts)
+                .map_err(|e| format!("In file '{}': {}", path_ref.display(), e))?;
         }
         Ok(())
     }

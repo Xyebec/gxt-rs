@@ -13,6 +13,6 @@ pub use key_char::{
 };
 pub use string_container::{
     HeaderType, InvalidHeaderTypeError, KeyType, ParseKeyTypeError, StringContainer, Table,
-    U16String, WriteFlags,
+    TextConverter, U16String, WriteFlags,
 };
 pub use utils::{Encoding, Endian, UnsupportedCodepageError};

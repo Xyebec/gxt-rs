@@ -1,145 +1,158 @@
 use gxt_core::utils::write_u16_endian;
-use gxt_core::{Endian, StringContainer, Table, TableName, U16String, UNREACHABLE_ID_KEY};
+use gxt_core::{
+    Endian, StringContainer, Table, TableName, TextConverter, U16String, UNREACHABLE_ID_KEY,
+};
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-pub fn write_txt(
+pub fn write_txt_to_writer<W: Write>(
+    w: &mut W,
     container: &mut StringContainer,
-    path: &Path,
     mut other_gxt: Option<&mut StringContainer>,
     sort_using_original: bool,
+) -> Result<(), Box<dyn Error>> {
+    write_u16_le(w, [0xFEFF])?;
+
+    for_each_non_empty_table_mut(container, |converter, tbl_name, tbl| {
+        write_table_to_txt(
+            converter,
+            w,
+            tbl,
+            other_gxt.as_deref_mut(),
+            sort_using_original,
+            tbl_name,
+            true,
+        )
+    })?;
+
+    write_legacy_dummy(w)?;
+    w.flush()?;
+    Ok(())
+}
+
+pub fn write_txt_split_with<W, F>(
+    container: &mut StringContainer,
+    mut other_gxt: Option<&mut StringContainer>,
+    sort_using_original: bool,
+    mut make_writer: F,
+) -> Result<(), Box<dyn Error>>
+where
+    W: Write,
+    F: FnMut(&str) -> Result<W, Box<dyn Error>>,
+{
+    for_each_non_empty_table_mut(container, |ctx, tbl_name, tbl| {
+        let name_str = if tbl_name.is_empty_or_main() {
+            "MAIN"
+        } else {
+            tbl_name.as_str()
+        };
+
+        let mut w = make_writer(name_str)?;
+        write_u16_le(&mut w, [0xFEFF])?;
+        write_table_to_txt(
+            ctx,
+            &mut w,
+            tbl,
+            other_gxt.as_deref_mut(),
+            sort_using_original,
+            tbl_name,
+            false,
+        )?;
+        write_legacy_dummy(&mut w)?;
+        w.flush()?;
+        Ok(())
+    })
+}
+
+pub fn write_txt<P: AsRef<Path>>(
+    container: &mut StringContainer,
+    path: &P,
+    other_gxt: Option<&mut StringContainer>,
+    sort_using_original: bool,
 ) -> Result<bool, Box<dyn Error>> {
-    if let Some(parent) = path.parent()
+    if let Some(parent) = path.as_ref().parent()
         && !parent.as_os_str().is_empty()
     {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
 
     let Ok(file) = File::create(path) else {
         return Ok(false);
     };
     let mut w = BufWriter::new(file);
-    write_u16_le(&mut w, [0xFEFF])?;
-
-    let mut main_tbl = std::mem::replace(
-        &mut container.main_table,
-        Table::new(container.key_type, container.is_wide),
-    );
-    let res = write_table_to_txt(
-        container,
-        &mut w,
-        &mut main_tbl,
-        other_gxt.as_deref_mut(),
-        sort_using_original,
-        &TableName::default(),
-    );
-    container.main_table = main_tbl;
-    res?;
-
-    let mut mission_tables = std::mem::take(&mut container.mission_tables);
-    let res = mission_tables
-        .iter_mut()
-        .filter(|(_, tbl)| tbl.keys.get_number_of_keys() > 0)
-        .try_for_each(|(tbl_name, tbl)| {
-            write_table_to_txt(
-                container,
-                &mut w,
-                tbl,
-                other_gxt.as_deref_mut(),
-                sort_using_original,
-                tbl_name,
-            )
-        });
-    container.mission_tables = mission_tables;
-    res?;
-
-    write_legacy_dummy(&mut w)?;
-    w.flush()?;
+    write_txt_to_writer(&mut w, container, other_gxt, sort_using_original)?;
     Ok(true)
 }
 
-pub fn write_txt_split(
+pub fn write_txt_split<P: AsRef<Path>>(
     container: &mut StringContainer,
-    output_dir: &Path,
-    mut other_gxt: Option<&mut StringContainer>,
+    output_dir: &P,
+    other_gxt: Option<&mut StringContainer>,
     sort_using_original: bool,
 ) -> Result<bool, Box<dyn Error>> {
-    std::fs::create_dir_all(output_dir)
-        .map_err(|e| format!("Failed to create output directory: '{}'", e))?;
+    let output_dir = output_dir.as_ref();
 
-    let write_single_file = |file_name: &str,
-                             cont: &StringContainer,
-                             tbl: &mut Table,
-                             other: Option<&mut StringContainer>,
-                             tbl_name: &TableName|
-     -> Result<(), Box<dyn Error>> {
-        let safe_name: String = file_name
-            .chars()
-            .map(|c| match c {
-                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-                _ => c,
-            })
-            .collect();
+    std::fs::create_dir_all(output_dir).map_err(|e| {
+        format!(
+            "Failed to create output directory '{}': {}",
+            output_dir.display(),
+            e
+        )
+    })?;
 
+    write_txt_split_with(container, other_gxt, sort_using_original, |table_name| {
+        let safe_name = sanitize_filename(table_name);
         let file_path = output_dir.join(format!("{}.txt", safe_name));
         let file = File::create(&file_path)
             .map_err(|e| format!("Failed to create '{}': {}", file_path.display(), e))?;
-
-        let mut w = BufWriter::new(file);
-        write_u16_le(&mut w, [0xFEFF])?;
-
-        write_table_to_txt(cont, &mut w, tbl, other, sort_using_original, tbl_name)?;
-
-        write_legacy_dummy(&mut w)?;
-        w.flush()?;
-        Ok(())
-    };
-
-    if container.main_table.keys.get_number_of_keys() > 0 {
-        let mut main_tbl = std::mem::replace(
-            &mut container.main_table,
-            Table::new(container.key_type, container.is_wide),
-        );
-        let res = write_single_file(
-            "MAIN",
-            container,
-            &mut main_tbl,
-            other_gxt.as_deref_mut(),
-            &TableName::default(),
-        );
-        container.main_table = main_tbl;
-        res?;
-    }
-
-    let mut mission_tables = std::mem::take(&mut container.mission_tables);
-    let res = mission_tables
-        .iter_mut()
-        .filter(|(_, tbl)| tbl.keys.get_number_of_keys() > 0)
-        .try_for_each(|(tbl_name, tbl)| {
-            let name_str = if tbl_name.as_bytes()[0] == 0 {
-                "MAIN"
-            } else {
-                tbl_name.as_str()
-            };
-            write_single_file(name_str, container, tbl, other_gxt.as_deref_mut(), tbl_name)
-        });
-    container.mission_tables = mission_tables;
-    res?;
+        Ok(BufWriter::new(file))
+    })?;
 
     Ok(true)
 }
 
+fn for_each_non_empty_table_mut<F>(
+    container: &mut StringContainer,
+    mut f: F,
+) -> Result<(), Box<dyn Error>>
+where
+    F: FnMut(&TextConverter, &TableName, &mut Table) -> Result<(), Box<dyn Error>>,
+{
+    let converter = &container.converter;
+    let main_name = TableName::default();
+
+    std::iter::once((&main_name, &mut container.main_table))
+        .chain(
+            container
+                .mission_tables
+                .iter_mut()
+                .map(|(name, tbl)| (&*name, tbl)),
+        )
+        .filter(|(_, tbl)| tbl.keys.get_number_of_keys() > 0)
+        .try_for_each(|(name, tbl)| f(converter, name, tbl))
+}
+
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect()
+}
+
 fn write_table_to_txt<W: Write>(
-    container: &StringContainer,
+    converter: &TextConverter,
     w: &mut W,
     table: &mut Table,
-    other_gxt: Option<&mut StringContainer>,
+    mut other_gxt: Option<&mut StringContainer>,
     sort_using_original: bool,
     table_name: &TableName,
+    write_table_header: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let mut other_ref = other_gxt.filter(|o| o.has_table(table_name));
+    let mut other_ref = other_gxt.as_deref_mut().filter(|o| o.has_table(table_name));
     if let Some(other) = other_ref.as_deref_mut() {
         let t = other.get_table_mut_checked(table_name)?;
         t.keys.sort_by_keys();
@@ -155,13 +168,13 @@ fn write_table_to_txt<W: Write>(
         _ => table.keys.sort_by_offset(),
     }
 
-    let tbl_str = if table_name.as_bytes()[0] == 0 {
+    let tbl_str = if table_name.is_empty_or_main() {
         ""
     } else {
         table_name.as_str()
     };
 
-    if !tbl_str.is_empty() {
+    if write_table_header && !tbl_str.is_empty() {
         let comment = format!(
             "{{=================================== MISSION TABLE {} ===================================}}\r\n\r\n",
             tbl_str
@@ -178,7 +191,7 @@ fn write_table_to_txt<W: Write>(
 
         if key == unreachable_key {
             write_u16_le(w, "{ UNREACHABLE TEXT:\r\n".encode_utf16())?;
-            container.convert_gxt_to_unicode_in_place(&mut str_u16, false);
+            converter.convert_gxt_to_unicode_in_place(&mut str_u16, false);
             write_u16_le(w, str_u16)?;
             write_u16_le(w, " }\r\n\r\n".encode_utf16())?;
             continue;
@@ -192,13 +205,15 @@ fn write_table_to_txt<W: Write>(
         }
         write_u16_le(w, "]\r\n".encode_utf16())?;
 
-        let is_fallthrough = container.fallthrough_keys.contains(&key);
-        container.convert_gxt_to_unicode_in_place(&mut str_u16, is_fallthrough);
+        let is_fallthrough = converter.fallthrough_keys.contains(&key);
+        converter.convert_gxt_to_unicode_in_place(&mut str_u16, is_fallthrough);
 
         if let Some(other) = other_ref.as_deref_mut() {
             let mut orig_str = other.get_table_mut_checked(table_name)?.get_string(&key);
-            let orig_ft = other.fallthrough_keys.contains(&key);
-            other.convert_gxt_to_unicode_in_place(&mut orig_str, orig_ft);
+            let orig_ft = other.converter.fallthrough_keys.contains(&key);
+            other
+                .converter
+                .convert_gxt_to_unicode_in_place(&mut orig_str, orig_ft);
 
             if !orig_str.is_empty() && orig_str != str_u16 {
                 write_u16_le(w, "{".encode_utf16())?;

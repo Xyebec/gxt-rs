@@ -399,10 +399,10 @@ fn build_container(
     let mut container = StringContainer::new(key_type, is_wide, special_tagging);
     if let Some(tbl) = table_file {
         info!("Loading charset table '{}'...", tbl.display());
-        container.conversion_table.read_from_file(tbl)?;
+        container.converter.conversion_table.read_from_file(tbl)?;
     }
 
-    container.add_fallthrough_keys(fallthrough_keys);
+    container.converter.add_fallthrough_keys(fallthrough_keys);
     Ok(container)
 }
 
@@ -414,7 +414,7 @@ pub fn get_application_path() -> PathBuf {
 }
 
 fn load_dictionary_for_container(container: &mut StringContainer, custom_path: Option<&Path>) {
-    let default_rel = match container.key_type {
+    let default_rel = match container.converter.key_type {
         KeyType::Crc32 => Some("dicts/crc32_dictionary.txt"),
         KeyType::Jenkins => Some("dicts/jenkins_dictionary.txt"),
         _ => None,
@@ -444,7 +444,7 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
         return;
     }
 
-    match container.key_type {
+    match container.converter.key_type {
         KeyType::Crc32 => match HashDictionary::<Crc32>::from_file(&path) {
             Ok(dict) => {
                 info!(

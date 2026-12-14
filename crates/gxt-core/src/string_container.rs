@@ -202,89 +202,16 @@ pub enum KeyDictionary {
     Jenkins(Rc<HashDictionary<Jenkins>>),
 }
 
-pub struct StringContainer {
+pub struct TextConverter {
     pub key_type: KeyType,
     pub is_wide: bool,
     pub enable_tag_highlight: bool,
     pub fallthrough_keys: HashSet<U16String>,
-    pub mission_tables: Vec<(TableName, Table)>,
-    pub main_table: Table,
     pub conversion_table: ConversionTable,
     pub dictionary: Option<KeyDictionary>,
 }
 
-impl StringContainer {
-    pub fn new(key_type: KeyType, is_wide: bool, enable_tag_highlight: bool) -> Self {
-        Self {
-            key_type,
-            is_wide,
-            enable_tag_highlight,
-            fallthrough_keys: HashSet::new(),
-            mission_tables: Vec::new(),
-            main_table: Table::new(key_type, is_wide),
-            conversion_table: ConversionTable::new(),
-            dictionary: None,
-        }
-    }
-
-    pub fn set_dictionary(&mut self, dict: KeyDictionary) {
-        Self::apply_dictionary_to_table_inner(&mut self.main_table, Some(&dict));
-        for (_, tbl) in &mut self.mission_tables {
-            Self::apply_dictionary_to_table_inner(tbl, Some(&dict));
-        }
-        self.dictionary = Some(dict);
-    }
-
-    fn apply_dictionary_to_table_inner(table: &mut Table, dict: Option<&KeyDictionary>) {
-        match dict {
-            Some(KeyDictionary::Crc32(d)) => table.keys.set_crc32_dictionary(Some(Rc::clone(d))),
-            Some(KeyDictionary::Jenkins(d)) => {
-                table.keys.set_jenkins_dictionary(Some(Rc::clone(d)))
-            }
-            None => {}
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.main_table.clear();
-        self.mission_tables.clear();
-    }
-
-    pub fn add_fallthrough_keys<I, S>(&mut self, keys: I)
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        for key in keys {
-            let key = key.as_ref();
-            if !key.is_empty() {
-                self.add_fallthrough_key(key.encode_utf16().collect());
-            }
-        }
-    }
-
-    pub fn add_fallthrough_key(&mut self, key: U16String) {
-        self.fallthrough_keys.insert(key);
-    }
-
-    pub fn sort_mission_tables(&mut self) {
-        self.mission_tables
-            .sort_by(|(l, _), (r, _)| l.as_str().cmp(r.as_str()));
-    }
-
-    pub fn total_tables(&self) -> usize {
-        1 + self.mission_tables.len()
-    }
-
-    pub fn total_keys(&self) -> usize {
-        self.main_table.keys.get_number_of_keys()
-            + self
-                .mission_tables
-                .iter()
-                .map(|(_, t)| t.keys.get_number_of_keys())
-                .sum::<usize>()
-    }
-
+impl TextConverter {
     pub fn convert_unicode_to_gxt_in_place(&self, str_buf: &mut [u16], is_fallthrough: bool) {
         let tilde = '~' as u16;
         let mut is_tag = false;
@@ -353,9 +280,90 @@ impl StringContainer {
         buf
     }
 
+    pub fn add_fallthrough_keys<I, S>(&mut self, keys: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for key in keys {
+            let key = key.as_ref();
+            if !key.is_empty() {
+                self.add_fallthrough_key(key.encode_utf16().collect());
+            }
+        }
+    }
+
+    pub fn add_fallthrough_key(&mut self, key: U16String) {
+        self.fallthrough_keys.insert(key);
+    }
+}
+
+pub struct StringContainer {
+    pub converter: TextConverter,
+    pub mission_tables: Vec<(TableName, Table)>,
+    pub main_table: Table,
+}
+
+impl StringContainer {
+    pub fn new(key_type: KeyType, is_wide: bool, enable_tag_highlight: bool) -> Self {
+        Self {
+            converter: TextConverter {
+                key_type,
+                is_wide,
+                enable_tag_highlight,
+                fallthrough_keys: HashSet::new(),
+                conversion_table: ConversionTable::new(),
+                dictionary: None,
+            },
+            mission_tables: Vec::new(),
+            main_table: Table::new(key_type, is_wide),
+        }
+    }
+
+    pub fn set_dictionary(&mut self, dict: KeyDictionary) {
+        Self::apply_dictionary_to_table_inner(&mut self.main_table, Some(&dict));
+        for (_, tbl) in &mut self.mission_tables {
+            Self::apply_dictionary_to_table_inner(tbl, Some(&dict));
+        }
+        self.converter.dictionary = Some(dict);
+    }
+
+    fn apply_dictionary_to_table_inner(table: &mut Table, dict: Option<&KeyDictionary>) {
+        match dict {
+            Some(KeyDictionary::Crc32(d)) => table.keys.set_crc32_dictionary(Some(Rc::clone(d))),
+            Some(KeyDictionary::Jenkins(d)) => {
+                table.keys.set_jenkins_dictionary(Some(Rc::clone(d)))
+            }
+            None => {}
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.main_table.clear();
+        self.mission_tables.clear();
+    }
+
+    pub fn sort_mission_tables(&mut self) {
+        self.mission_tables
+            .sort_by(|(l, _), (r, _)| l.as_str().cmp(r.as_str()));
+    }
+
+    pub fn total_tables(&self) -> usize {
+        1 + self.mission_tables.len()
+    }
+
+    pub fn total_keys(&self) -> usize {
+        self.main_table.keys.get_number_of_keys()
+            + self
+                .mission_tables
+                .iter()
+                .map(|(_, t)| t.keys.get_number_of_keys())
+                .sum::<usize>()
+    }
+
     pub fn add_string(&mut self, table_name: &TableName, key: &[u16], text: &[u16]) {
-        let is_fallthrough = self.fallthrough_keys.contains(key);
-        let converted = self.convert_unicode_to_gxt(text, is_fallthrough);
+        let is_fallthrough = self.converter.fallthrough_keys.contains(key);
+        let converted = self.converter.convert_unicode_to_gxt(text, is_fallthrough);
         let table = self.get_table_mut(table_name);
         table.add_string(key, &converted);
     }
@@ -376,8 +384,8 @@ impl StringContainer {
             return &mut self.mission_tables[pos].1;
         }
 
-        let mut tbl = Table::new(self.key_type, self.is_wide);
-        Self::apply_dictionary_to_table_inner(&mut tbl, self.dictionary.as_ref());
+        let mut tbl = Table::new(self.converter.key_type, self.converter.is_wide);
+        Self::apply_dictionary_to_table_inner(&mut tbl, self.converter.dictionary.as_ref());
         self.mission_tables.push((*name, tbl));
         &mut self.mission_tables.last_mut().unwrap().1
     }
@@ -450,7 +458,7 @@ impl StringContainer {
 
     fn write_gxt_file_header<W: Write>(&self, w: &mut W, endian: Endian) -> std::io::Result<()> {
         let key_size = self.main_table.keys.key_size() as u16;
-        let char_bits: u16 = if self.is_wide { 16 } else { 8 };
+        let char_bits: u16 = if self.converter.is_wide { 16 } else { 8 };
 
         write_u16_endian(w, key_size, endian)?;
         write_u16_endian(w, char_bits, endian)
@@ -547,8 +555,11 @@ impl StringContainer {
                             return false;
                         }
 
-                        let mut tbl = Table::new(self.key_type, self.is_wide);
-                        Self::apply_dictionary_to_table_inner(&mut tbl, self.dictionary.as_ref());
+                        let mut tbl = Table::new(self.converter.key_type, self.converter.is_wide);
+                        Self::apply_dictionary_to_table_inner(
+                            &mut tbl,
+                            self.converter.dictionary.as_ref(),
+                        );
                         if tbl.read(&mut r, endian).is_err() {
                             return false;
                         }
