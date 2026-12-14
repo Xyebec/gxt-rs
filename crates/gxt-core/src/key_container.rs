@@ -159,7 +159,7 @@ impl<K: GxtKey> TypedKeyList<K> {
         }
 
         let num_of_keys = byte_len / TableEntry::<K>::ENTRY_SIZE;
-        let mut loaded = Vec::with_capacity(num_of_keys);
+        let mut loaded = Vec::with_capacity(num_of_keys.min(16_384));
 
         for _ in 0..num_of_keys {
             let offset = read_u32_endian(r, endian)?;
