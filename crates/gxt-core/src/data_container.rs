@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
-use crate::utils::{Endian, read_u16_endian, read_u32_endian, write_u16_endian, write_u32_endian};
+use crate::utils::{Endian, read_u32_endian, write_u32_endian};
 
 /// A trait for storing GXT characters (`u8` for 1-byte GXT, `u16` for 2-byte wide GXT).
 pub trait GxtChar: Copy + Default + PartialEq + 'static {
@@ -10,8 +10,16 @@ pub trait GxtChar: Copy + Default + PartialEq + 'static {
 
     fn from_u16(c: u16) -> Self;
     fn to_u16(self) -> u16;
-    fn write_to<W: Write + ?Sized>(self, w: &mut W, endian: Endian) -> std::io::Result<()>;
-    fn read_from<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<Self>;
+    fn read_vec<R: Read + ?Sized>(
+        r: &mut R,
+        count: usize,
+        endian: Endian,
+    ) -> std::io::Result<Vec<Self>>;
+    fn write_slice<W: Write + ?Sized>(
+        slice: &[Self],
+        w: &mut W,
+        endian: Endian,
+    ) -> std::io::Result<()>;
 }
 
 impl GxtChar for u8 {
@@ -27,14 +35,29 @@ impl GxtChar for u8 {
         self as u16
     }
 
-    fn write_to<W: Write + ?Sized>(self, w: &mut W, _endian: Endian) -> std::io::Result<()> {
-        w.write_all(&[self])
+    fn read_vec<R: Read + ?Sized>(
+        r: &mut R,
+        count: usize,
+        _endian: Endian,
+    ) -> std::io::Result<Vec<Self>> {
+        let mut loaded = Vec::with_capacity(count.min(65_536));
+        let mut remaining = count;
+        let mut chunk = [0u8; 8192];
+        while remaining > 0 {
+            let to_read = remaining.min(chunk.len());
+            r.read_exact(&mut chunk[..to_read])?;
+            loaded.extend_from_slice(&chunk[..to_read]);
+            remaining -= to_read;
+        }
+        Ok(loaded)
     }
 
-    fn read_from<R: Read + ?Sized>(r: &mut R, _endian: Endian) -> std::io::Result<Self> {
-        let mut buf = [0u8; 1];
-        r.read_exact(&mut buf)?;
-        Ok(buf[0])
+    fn write_slice<W: Write + ?Sized>(
+        slice: &[Self],
+        w: &mut W,
+        _endian: Endian,
+    ) -> std::io::Result<()> {
+        w.write_all(slice)
     }
 }
 
@@ -50,12 +73,61 @@ impl GxtChar for u16 {
         self
     }
 
-    fn write_to<W: Write + ?Sized>(self, w: &mut W, endian: Endian) -> std::io::Result<()> {
-        write_u16_endian(w, self, endian)
+    fn read_vec<R: Read + ?Sized>(
+        r: &mut R,
+        count: usize,
+        endian: Endian,
+    ) -> std::io::Result<Vec<Self>> {
+        let mut loaded = Vec::with_capacity(count.min(65_536));
+        let mut remaining = count;
+        let mut chunk = [0u8; 8192];
+
+        while remaining > 0 {
+            let chars_to_read = remaining.min(chunk.len() / 2);
+            let bytes_slice = &mut chunk[..chars_to_read * 2];
+            r.read_exact(bytes_slice)?;
+
+            let pairs = bytes_slice.chunks_exact(2).map(|b| [b[0], b[1]]);
+            match endian {
+                Endian::Little => loaded.extend(pairs.map(u16::from_le_bytes)),
+                Endian::Big => loaded.extend(pairs.map(u16::from_be_bytes)),
+            }
+
+            remaining -= chars_to_read;
+        }
+        Ok(loaded)
     }
 
-    fn read_from<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<Self> {
-        read_u16_endian(r, endian)
+    fn write_slice<W: Write + ?Sized>(
+        slice: &[Self],
+        w: &mut W,
+        endian: Endian,
+    ) -> std::io::Result<()> {
+        #[cfg(target_endian = "little")]
+        if endian == Endian::Little {
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    slice.as_ptr().cast::<u8>(),
+                    std::mem::size_of_val(slice),
+                )
+            };
+            return w.write_all(bytes);
+        }
+
+        let mut chunk = [0u8; 8192];
+        for chars in slice.chunks(chunk.len() / 2) {
+            let mut pos = 0;
+            for &c in chars {
+                let bytes = match endian {
+                    Endian::Little => c.to_le_bytes(),
+                    Endian::Big => c.to_be_bytes(),
+                };
+                chunk[pos..pos + 2].copy_from_slice(&bytes);
+                pos += 2;
+            }
+            w.write_all(&chunk[..pos])?;
+        }
+        Ok(())
     }
 }
 
@@ -80,14 +152,17 @@ impl<C: GxtChar> DataContainerImpl<C> {
 
     fn add_string(&mut self, text: &[u16]) {
         self.data.reserve(text.len() + 1);
-        for &c in text {
-            self.data.push(C::from_u16(c));
-        }
+        self.data.extend(text.iter().map(|&c| C::from_u16(c)));
         self.data.push(C::ZERO);
     }
 
     fn get_string(&self, offset: u32) -> Vec<u16> {
-        let idx = (offset as usize) / C::CHAR_SIZE;
+        let offset = offset as usize;
+        if !offset.is_multiple_of(C::CHAR_SIZE) {
+            return Vec::new();
+        }
+
+        let idx = offset / C::CHAR_SIZE;
         self.data
             .get(idx..)
             .into_iter()
@@ -98,15 +173,15 @@ impl<C: GxtChar> DataContainerImpl<C> {
     }
 
     fn get_all_strings_offsets(&self) -> HashSet<u32> {
-        let mut set = HashSet::new();
         if self.data.is_empty() {
-            return set;
+            return HashSet::new();
         }
 
+        let mut set = HashSet::with_capacity(self.data.len() / 16);
         set.insert(0);
-        for i in 1..self.data.len() {
-            if self.data[i - 1] == C::ZERO {
-                set.insert((i * C::CHAR_SIZE) as u32);
+        for (i, &ch) in self.data[..self.data.len() - 1].iter().enumerate() {
+            if ch == C::ZERO {
+                set.insert(((i + 1) * C::CHAR_SIZE) as u32);
             }
         }
         set
@@ -140,12 +215,7 @@ impl<C: GxtChar> DataContainerImpl<C> {
         }
 
         let num_of_chars = byte_len / C::CHAR_SIZE;
-        let mut loaded = Vec::with_capacity(num_of_chars.min(65_536));
-        for _ in 0..num_of_chars {
-            loaded.push(C::read_from(r, endian)?);
-        }
-
-        self.data = loaded;
+        self.data = C::read_vec(r, num_of_chars, endian)?;
         Ok(())
     }
 
@@ -155,10 +225,7 @@ impl<C: GxtChar> DataContainerImpl<C> {
         let n = (self.data.len() * C::CHAR_SIZE) as u32;
         write_u32_endian(w, n, endian)?;
 
-        for &c in &self.data {
-            c.write_to(w, endian)?;
-        }
-
+        C::write_slice(&self.data, w, endian)?;
         Ok(())
     }
 }
