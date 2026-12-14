@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::fmt;
 use std::io::{Read, Write};
-use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endian {
@@ -117,30 +116,25 @@ fn decode_table(bytes: &[u8], table: &[u16]) -> String {
     out
 }
 
-pub fn read_file_to_string(
-    path: impl AsRef<Path>,
-    suggested_encoding: impl Into<Encoding>,
-) -> std::io::Result<String> {
-    let bytes = std::fs::read(path)?;
-
+pub fn decode_bytes_to_string(bytes: &[u8], suggested_encoding: impl Into<Encoding>) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return Ok(String::from_utf8_lossy(rest).into_owned());
+        return String::from_utf8_lossy(rest).into_owned();
     }
 
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return Ok(decode_utf16(rest, u16::from_le_bytes));
+        return decode_utf16(rest, u16::from_le_bytes);
     }
 
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return Ok(decode_utf16(rest, u16::from_be_bytes));
+        return decode_utf16(rest, u16::from_be_bytes);
     }
 
-    Ok(match suggested_encoding.into() {
-        Encoding::Utf8 => String::from_utf8_lossy(&bytes).into_owned(),
-        Encoding::Windows1250 => decode_table(&bytes, &CP1250_80_FF),
-        Encoding::Windows1251 => decode_table(&bytes, &CP1251_80_FF),
-        Encoding::Windows1252 => decode_table(&bytes, &CP1252_80_FF),
-    })
+    match suggested_encoding.into() {
+        Encoding::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
+        Encoding::Windows1250 => decode_table(bytes, &CP1250_80_FF),
+        Encoding::Windows1251 => decode_table(bytes, &CP1251_80_FF),
+        Encoding::Windows1252 => decode_table(bytes, &CP1252_80_FF),
+    }
 }
 
 const CP1250_80_FF: [u16; 128] = [

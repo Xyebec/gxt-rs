@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::rc::Rc;
 use std::str::FromStr;
 
@@ -464,19 +462,11 @@ impl StringContainer {
         write_u16_endian(w, char_bits, endian)
     }
 
-    pub fn read_gxt(&mut self, path: impl AsRef<Path>, endian: Endian) -> bool {
-        let Ok(file) = File::open(path) else {
-            return false;
-        };
-
-        let mut r = BufReader::new(file);
+    pub fn read_gxt<R: Read + Seek>(&mut self, r: &mut R, endian: Endian) -> std::io::Result<()> {
         let mut buf = [0u8; 4];
-        if r.read_exact(&mut buf).is_err() {
-            return false;
-        }
+        r.read_exact(&mut buf)?;
 
         enum Found {
-            Nothing,
             NoTables,
             Multitable,
         }
@@ -486,105 +476,80 @@ impl StringContainer {
             b"TABL" => Found::Multitable,
             [b'G', b'B', b'L', _] => {
                 // GTA 2
-                if r.seek(SeekFrom::Current(2)).is_err() || r.read_exact(&mut buf).is_err() {
-                    return false;
-                }
+                r.seek(SeekFrom::Current(2))?;
+                r.read_exact(&mut buf)?;
+
                 if &buf == b"TKEY" {
                     Found::NoTables
                 } else {
-                    Found::Nothing
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "Expected TKEY after GBL header",
+                    ));
                 }
             }
             _ => {
-                if r.read_exact(&mut buf).is_err() {
-                    return false;
-                }
+                r.read_exact(&mut buf)?;
                 match &buf {
                     b"TKEY" => Found::NoTables,
                     b"TABL" => Found::Multitable,
-                    _ => Found::Nothing,
+                    _ => {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "Invalid GXT header: expected TKEY or TABL",
+                        ));
+                    }
                 }
             }
         };
 
         match stuff_found {
-            Found::Nothing => return false,
             Found::NoTables => {
                 self.clear();
-
-                if r.seek(SeekFrom::Current(-4)).is_err() {
-                    return false;
-                }
-
-                if self.main_table.read(&mut r, endian).is_err() {
-                    return false;
-                }
+                r.seek(SeekFrom::Current(-4))?;
+                self.main_table.read(r, endian)?;
             }
             Found::Multitable => {
                 self.clear();
-                let Ok(table_bytes_u32) = read_u32_endian(&mut r, endian) else {
-                    return false;
-                };
+                let table_bytes_u32 = read_u32_endian(r, endian)?;
 
                 let table_bytes = table_bytes_u32 as usize;
-                let num_tables = table_bytes / HeaderTableEntry::SIZE;
                 if !table_bytes.is_multiple_of(HeaderTableEntry::SIZE) {
-                    return false;
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "Invalid TABL section size",
+                    ));
                 }
 
+                let num_tables = table_bytes / HeaderTableEntry::SIZE;
                 let mut all_tables = Vec::with_capacity(num_tables);
                 for _ in 0..num_tables {
-                    let Ok(entry) = HeaderTableEntry::read_from(&mut r, endian) else {
-                        return false;
-                    };
+                    let entry = HeaderTableEntry::read_from(r, endian)?;
                     all_tables.push(entry);
                 }
 
                 for (i, table_entry) in all_tables.into_iter().enumerate() {
                     if i == 0 {
-                        if r.seek(SeekFrom::Start(table_entry.offset as u64)).is_err() {
-                            return false;
-                        }
-
-                        if self.main_table.read(&mut r, endian).is_err() {
-                            return false;
-                        }
+                        r.seek(SeekFrom::Start(table_entry.offset as u64))?;
+                        self.main_table.read(r, endian)?;
                     } else {
                         let offset = table_entry.offset as u64 + TableName::SIZE as u64;
-                        if r.seek(SeekFrom::Start(offset)).is_err() {
-                            return false;
-                        }
+                        r.seek(SeekFrom::Start(offset))?;
 
                         let mut tbl = Table::new(self.converter.key_type, self.converter.is_wide);
                         Self::apply_dictionary_to_table_inner(
                             &mut tbl,
                             self.converter.dictionary.as_ref(),
                         );
-                        if tbl.read(&mut r, endian).is_err() {
-                            return false;
-                        }
+                        tbl.read(r, endian)?;
 
                         self.mission_tables.push((table_entry.table_name, tbl));
                     }
                 }
             }
         }
-        true
-    }
 
-    pub fn write_gxt_to_path(&mut self, path: &Path, flags: &WriteFlags, endian: Endian) -> bool {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
-        let Ok(file) = File::create(path) else {
-            return false;
-        };
-
-        let mut w = BufWriter::new(file);
-        self.write_gxt(&mut w, flags, endian).is_ok()
+        Ok(())
     }
 
     pub fn write_gxt<W: Write + Seek>(

@@ -1,8 +1,8 @@
-use gxt_core::utils::read_file_to_string;
+use gxt_core::utils::decode_bytes_to_string;
 use gxt_core::{Encoding, StringContainer};
 use std::borrow::Cow;
 use std::error::Error;
-use std::path::Path;
+use std::io::Read;
 
 #[derive(Debug, Clone, Copy)]
 pub struct TxtParseOptions {
@@ -73,12 +73,15 @@ pub fn parse_txt_str_into_container(
     parse_preprocessed_chunks(&preprocessed, container, opts)
 }
 
-pub fn read_and_preprocess_txt(
-    filename: &Path,
+pub fn read_and_preprocess_txt<R: Read>(
+    mut reader: R,
+    source_name: &str,
     suggested_encoding: Encoding,
 ) -> Result<String, Box<dyn Error>> {
-    let raw = read_file_to_string(filename, suggested_encoding)?;
-    preprocess_txt_str(&raw).map_err(|e| format!("In file '{}': {}", filename.display(), e).into())
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    let raw = decode_bytes_to_string(&bytes, suggested_encoding);
+    preprocess_txt_str(&raw).map_err(|e| format!("In '{}': {}", source_name, e).into())
 }
 
 fn parse_preprocessed_chunks(
@@ -143,27 +146,36 @@ fn process_chunk(
     container.add_string_str(table_name, &key_name, &text);
 }
 
-pub fn parse_txt_files_into_container<P: AsRef<Path>>(
-    files: &[P],
+pub fn parse_txt_sources_into_container<I, S, R>(
+    sources: I,
     container: &mut StringContainer,
     opts: &TxtParseOptions,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn Error>>
+where
+    I: IntoIterator<Item = (S, R)>,
+    S: AsRef<str>,
+    R: Read,
+{
     #[cfg(feature = "legacy-compat")]
     {
         let mut combined = String::new();
-        for path in files {
-            combined.push_str(&read_and_preprocess_txt(path.as_ref(), opts.encoding)?);
+        for (name, reader) in sources {
+            combined.push_str(&read_and_preprocess_txt(
+                reader,
+                name.as_ref(),
+                opts.encoding,
+            )?);
         }
         parse_preprocessed_chunks(&combined, container, opts)
     }
 
     #[cfg(not(feature = "legacy-compat"))]
     {
-        for path in files {
-            let path_ref = path.as_ref();
-            let content = read_and_preprocess_txt(path_ref, opts.encoding)?;
+        for (name, reader) in sources {
+            let name_ref = name.as_ref();
+            let content = read_and_preprocess_txt(reader, name_ref, opts.encoding)?;
             parse_preprocessed_chunks(&content, container, opts)
-                .map_err(|e| format!("In file '{}': {}", path_ref.display(), e))?;
+                .map_err(|e| format!("In '{}': {}", name_ref, e))?;
         }
         Ok(())
     }

@@ -3,6 +3,8 @@ mod preset;
 
 use std::env;
 use std::error::Error;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::rc::Rc;
@@ -13,8 +15,9 @@ use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, value_parser};
 use gxt_core::hash::HashDictionary;
 use gxt_core::string_container::KeyDictionary;
 use gxt_core::{Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags};
-use gxt_txt::writer::write_txt_split;
-use gxt_txt::{TxtParseOptions, parse_txt_files_into_container, write_txt};
+use gxt_txt::{
+    TxtParseOptions, parse_txt_sources_into_container, write_txt_split_with, write_txt_to_writer,
+};
 
 use crate::log::{QUIET, setup_terminal};
 use crate::preset::{GamePreset, load_all_presets, preset_value_parser};
@@ -399,7 +402,13 @@ fn build_container(
     let mut container = StringContainer::new(key_type, is_wide, special_tagging);
     if let Some(tbl) = table_file {
         info!("Loading charset table '{}'...", tbl.display());
-        container.converter.conversion_table.read_from_file(tbl)?;
+        let file = File::open(tbl)
+            .map_err(|e| format!("Failed to open table file '{}': {e}", tbl.display()))?;
+        container
+            .converter
+            .conversion_table
+            .read_from(file)
+            .map_err(|e| format!("Failed to read table file '{}': {e}", tbl.display()))?;
     }
 
     container.converter.add_fallthrough_keys(fallthrough_keys);
@@ -447,8 +456,13 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
         return;
     }
 
+    let Ok(file) = File::open(&path) else {
+        warn!("Failed to open dictionary '{}'", path.display());
+        return;
+    };
+
     match container.converter.key_type {
-        KeyType::Crc32 => match HashDictionary::<Crc32>::from_file(&path) {
+        KeyType::Crc32 => match HashDictionary::<Crc32>::from_reader(file) {
             Ok(dict) => {
                 info!(
                     "Dictionary '{}' loaded ({} entries)",
@@ -460,7 +474,7 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
             Err(e) => warn!("Failed to read dictionary '{}': {}", path.display(), e),
         },
         KeyType::Jenkins => {
-            match gxt_core::hash::HashDictionary::<gxt_core::hash::Jenkins>::from_file(&path) {
+            match gxt_core::hash::HashDictionary::<gxt_core::hash::Jenkins>::from_reader(file) {
                 Ok(dict) => {
                     info!(
                         "Dictionary '{}' loaded ({} entries)",
@@ -480,6 +494,43 @@ fn is_output_dir(path: &Path) -> bool {
     path.is_dir()
         || path.to_str().is_some_and(|s| s.ends_with(['/', '\\']))
         || path.extension().is_none()
+}
+
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect()
+}
+
+fn load_gxt_from_file(
+    container: &mut StringContainer,
+    path: &Path,
+    endian: Endian,
+) -> std::io::Result<()> {
+    let file = File::open(path)?;
+    let mut reader = BufReader::new(file);
+    container.read_gxt(&mut reader, endian)
+}
+
+fn save_gxt_to_file(
+    container: &mut StringContainer,
+    path: &Path,
+    flags: &WriteFlags,
+    endian: Endian,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let file = File::create(path)?;
+    let mut writer = BufWriter::new(file);
+    container.write_gxt(&mut writer, flags, endian)?;
+    writer.flush()
 }
 
 fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
@@ -506,22 +557,20 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
         )?;
         load_dictionary_for_container(&mut c2, orig.dict_file.as_deref());
 
-        if !c2.read_gxt(&orig.gxt_file, orig.endian) {
-            return Err(format!(
-                "Failed to read original GXT file '{}'",
+        load_gxt_from_file(&mut c2, &orig.gxt_file, orig.endian).map_err(|e| {
+            format!(
+                "Failed to read original GXT file '{}': {e}",
                 orig.gxt_file.display()
             )
-            .into());
-        }
+        })?;
 
         Some(c2)
     } else {
         None
     };
 
-    if !container.read_gxt(&cfg.gxt_file, cfg.format.endian) {
-        return Err(format!("Failed to read GXT file '{}'", cfg.gxt_file.display()).into());
-    }
+    load_gxt_from_file(&mut container, &cfg.gxt_file, cfg.format.endian)
+        .map_err(|e| format!("Failed to read GXT file '{}': {e}", cfg.gxt_file.display()))?;
 
     info!(
         "Loaded {} table(s) ({} keys)",
@@ -529,33 +578,52 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
         container.total_keys()
     );
 
-    let written = if is_output_dir(&cfg.output_path) {
+    if is_output_dir(&cfg.output_path) {
         info!(
             "Writing split TXT tables to directory '{}'...",
             cfg.output_path.display()
         );
-        std::fs::create_dir_all(&cfg.output_path)?;
+        std::fs::create_dir_all(&cfg.output_path).map_err(|e| {
+            format!(
+                "Failed to create output directory '{}': {e}",
+                cfg.output_path.display()
+            )
+        })?;
 
-        write_txt_split(
+        write_txt_split_with(
             &mut container,
-            &cfg.output_path,
             orig_container.as_mut(),
             cfg.sort_by_original,
+            |table_name| {
+                let safe_name = sanitize_filename(table_name);
+                let file_path = cfg.output_path.join(format!("{safe_name}.txt"));
+                let file = File::create(&file_path)
+                    .map_err(|e| format!("Failed to create '{}': {e}", file_path.display()))?;
+                Ok(BufWriter::new(file))
+            },
         )?
     } else {
         info!("Writing TXT to '{}'...", cfg.output_path.display());
+        if let Some(parent) = cfg.output_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
 
-        write_txt(
+        let file = File::create(&cfg.output_path).map_err(|e| {
+            format!(
+                "Failed to create output file '{}': {e}",
+                cfg.output_path.display()
+            )
+        })?;
+        let mut writer = BufWriter::new(file);
+        write_txt_to_writer(
+            &mut writer,
             &mut container,
-            &cfg.output_path,
             orig_container.as_mut(),
             cfg.sort_by_original,
         )?
     };
-
-    if !written {
-        return Err(format!("Failed to write output to '{}'", cfg.output_path.display()).into());
-    }
 
     success!("Done");
     Ok(())
@@ -583,7 +651,14 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
     };
 
     info!("Parsing TXT files...");
-    parse_txt_files_into_container(&cfg.txt_files, &mut container, &parse_opts)?;
+    let mut sources = Vec::with_capacity(cfg.txt_files.len());
+    for path in &cfg.txt_files {
+        let label = path.display().to_string();
+        let file =
+            File::open(path).map_err(|e| format!("Failed to open TXT file '{}': {e}", label))?;
+        sources.push((label, file));
+    }
+    parse_txt_sources_into_container(sources, &mut container, &parse_opts)?;
 
     info!(
         "Parsed {} table(s) ({} keys)",
@@ -604,13 +679,12 @@ fn compile_txt(cfg: CompileConfig) -> Result<(), Box<dyn Error>> {
 
     log_table_stats(&container);
     info!("Writing GXT to '{}'...", cfg.output_file.display());
-    if !container.write_gxt_to_path(&cfg.output_file, &flags, cfg.format.endian) {
-        return Err(format!(
-            "Output file '{}' could not be created",
+    save_gxt_to_file(&mut container, &cfg.output_file, &flags, cfg.format.endian).map_err(|e| {
+        format!(
+            "Output file '{}' could not be created: {e}",
             cfg.output_file.display()
         )
-        .into());
-    }
+    })?;
 
     success!("Done");
     Ok(())

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read};
 
 #[derive(Debug, Clone, Default)]
 pub struct ConversionTable {
@@ -28,14 +28,12 @@ impl ConversionTable {
         self.reverse_map.entry(gxtc).or_insert(wc);
     }
 
-    pub fn read_from_file(&mut self, path: &Path) -> Result<(), String> {
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| format!("Failed to read table file {}: {}", path.display(), e))?;
-
+    pub fn read_from<R: Read>(&mut self, reader: R) -> std::io::Result<()> {
         self.map.clear();
         self.reverse_map.clear();
 
-        for line in content.lines() {
+        for line in BufReader::new(reader).lines() {
+            let line = line?;
             let line = line.trim();
             if line.is_empty() {
                 continue;

@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::marker::PhantomData;
-use std::path::Path;
 use std::rc::Rc;
 
 use crate::key_container::GxtKey;
-use crate::utils::{Encoding, Endian, read_file_to_string, read_u32_endian, write_u32_endian};
+use crate::utils::{Endian, read_u32_endian, write_u32_endian};
 
 pub const UNREACHABLE_ID_KEY: &str = "UNREACHABLE_ID_KEY";
 
@@ -57,10 +56,16 @@ impl<A: HashAlgorithm> HashDictionary<A> {
         dict
     }
 
-    pub fn from_file(path: impl AsRef<Path>) -> io::Result<Self> {
-        let content = read_file_to_string(path.as_ref(), Encoding::Utf8)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        Ok(Self::from_str(&content))
+    pub fn from_reader<R: Read>(reader: R) -> io::Result<Self> {
+        let mut dict = Self::new();
+        for line in BufReader::new(reader).lines() {
+            let line = line?;
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                dict.insert(trimmed);
+            }
+        }
+        Ok(dict)
     }
 
     pub fn insert(&mut self, key: &str) {

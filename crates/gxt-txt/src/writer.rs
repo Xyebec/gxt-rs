@@ -3,9 +3,7 @@ use gxt_core::{
     Endian, StringContainer, Table, TableName, TextConverter, U16String, UNREACHABLE_ID_KEY,
 };
 use std::error::Error;
-use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 pub fn write_txt_to_writer<W: Write>(
     w: &mut W,
@@ -66,53 +64,6 @@ where
     })
 }
 
-pub fn write_txt<P: AsRef<Path>>(
-    container: &mut StringContainer,
-    path: &P,
-    other_gxt: Option<&mut StringContainer>,
-    sort_using_original: bool,
-) -> Result<bool, Box<dyn Error>> {
-    if let Some(parent) = path.as_ref().parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    let Ok(file) = File::create(path) else {
-        return Ok(false);
-    };
-    let mut w = BufWriter::new(file);
-    write_txt_to_writer(&mut w, container, other_gxt, sort_using_original)?;
-    Ok(true)
-}
-
-pub fn write_txt_split<P: AsRef<Path>>(
-    container: &mut StringContainer,
-    output_dir: &P,
-    other_gxt: Option<&mut StringContainer>,
-    sort_using_original: bool,
-) -> Result<bool, Box<dyn Error>> {
-    let output_dir = output_dir.as_ref();
-
-    std::fs::create_dir_all(output_dir).map_err(|e| {
-        format!(
-            "Failed to create output directory '{}': {}",
-            output_dir.display(),
-            e
-        )
-    })?;
-
-    write_txt_split_with(container, other_gxt, sort_using_original, |table_name| {
-        let safe_name = sanitize_filename(table_name);
-        let file_path = output_dir.join(format!("{}.txt", safe_name));
-        let file = File::create(&file_path)
-            .map_err(|e| format!("Failed to create '{}': {}", file_path.display(), e))?;
-        Ok(BufWriter::new(file))
-    })?;
-
-    Ok(true)
-}
-
 fn for_each_non_empty_table_mut<F>(
     container: &mut StringContainer,
     mut f: F,
@@ -132,15 +83,6 @@ where
         )
         .filter(|(_, tbl)| tbl.keys.get_number_of_keys() > 0)
         .try_for_each(|(name, tbl)| f(converter, name, tbl))
-}
-
-fn sanitize_filename(name: &str) -> String {
-    name.chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            _ => c,
-        })
-        .collect()
 }
 
 fn write_table_to_txt<W: Write>(
