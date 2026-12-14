@@ -119,7 +119,9 @@ impl<T: AsRef<[u8]>> From<T> for TableName {
 
 impl PartialEq for TableName {
     fn eq(&self, other: &Self) -> bool {
-        self.0.value.eq_ignore_ascii_case(&other.0.value)
+        self.0
+            .as_bytes_trimmed()
+            .eq_ignore_ascii_case(other.0.as_bytes_trimmed())
     }
 }
 
@@ -127,8 +129,12 @@ impl Eq for TableName {}
 
 impl Ord for TableName {
     fn cmp(&self, other: &Self) -> Ordering {
-        let l = self.0.value.iter().map(u8::to_ascii_lowercase);
-        let r = other.0.value.iter().map(u8::to_ascii_lowercase);
+        let l = self.0.as_bytes_trimmed().iter().map(u8::to_ascii_lowercase);
+        let r = other
+            .0
+            .as_bytes_trimmed()
+            .iter()
+            .map(u8::to_ascii_lowercase);
         l.cmp(r)
     }
 }
