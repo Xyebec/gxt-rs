@@ -407,7 +407,8 @@ fn build_container(
 }
 
 pub fn resolve_asset_path(rel_path: impl AsRef<Path>) -> PathBuf {
-    let asset_rel = Path::new("assets").join(rel_path);
+    let normalized_rel: PathBuf = rel_path.as_ref().components().collect();
+    let asset_rel = Path::new("assets").join(normalized_rel);
     if asset_rel.exists() {
         return asset_rel;
     }
