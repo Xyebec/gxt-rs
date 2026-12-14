@@ -45,47 +45,33 @@ impl TryFrom<u32> for Encoding {
     }
 }
 
-pub fn read_u32_endian<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<u32> {
-    let mut buf = [0u8; 4];
-    r.read_exact(&mut buf)?;
-    Ok(match endian {
-        Endian::Big => u32::from_be_bytes(buf),
-        Endian::Little => u32::from_le_bytes(buf),
-    })
-}
+macro_rules! impl_endian_io {
+    ($read_fn:ident, $write_fn:ident, $ty:ty) => {
+        pub fn $read_fn<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<$ty> {
+            let mut buf = [0u8; std::mem::size_of::<$ty>()];
+            r.read_exact(&mut buf)?;
+            Ok(match endian {
+                Endian::Big => <$ty>::from_be_bytes(buf),
+                Endian::Little => <$ty>::from_le_bytes(buf),
+            })
+        }
 
-pub fn write_u32_endian<W: Write + ?Sized>(
-    w: &mut W,
-    val: u32,
-    endian: Endian,
-) -> std::io::Result<()> {
-    let bytes = match endian {
-        Endian::Big => val.to_be_bytes(),
-        Endian::Little => val.to_le_bytes(),
+        pub fn $write_fn<W: Write + ?Sized>(
+            w: &mut W,
+            val: $ty,
+            endian: Endian,
+        ) -> std::io::Result<()> {
+            let bytes = match endian {
+                Endian::Big => val.to_be_bytes(),
+                Endian::Little => val.to_le_bytes(),
+            };
+            w.write_all(&bytes)
+        }
     };
-    w.write_all(&bytes)
 }
 
-pub fn read_u16_endian<R: Read + ?Sized>(r: &mut R, endian: Endian) -> std::io::Result<u16> {
-    let mut buf = [0u8; 2];
-    r.read_exact(&mut buf)?;
-    Ok(match endian {
-        Endian::Big => u16::from_be_bytes(buf),
-        Endian::Little => u16::from_le_bytes(buf),
-    })
-}
-
-pub fn write_u16_endian<W: Write + ?Sized>(
-    w: &mut W,
-    val: u16,
-    endian: Endian,
-) -> std::io::Result<()> {
-    let bytes = match endian {
-        Endian::Big => val.to_be_bytes(),
-        Endian::Little => val.to_le_bytes(),
-    };
-    w.write_all(&bytes)
-}
+impl_endian_io!(read_u16_endian, write_u16_endian, u16);
+impl_endian_io!(read_u32_endian, write_u32_endian, u32);
 
 fn decode_utf16(bytes: &[u8], from_bytes: fn([u8; 2]) -> u16) -> String {
     let mut chunks = bytes.chunks_exact(2);
@@ -103,13 +89,18 @@ fn decode_utf16(bytes: &[u8], from_bytes: fn([u8; 2]) -> u16) -> String {
     out
 }
 
-fn decode_table(bytes: &[u8], table: &[u16]) -> String {
+fn decode_table(bytes: &[u8], table: &[char; 128]) -> String {
+    if bytes.is_ascii() {
+        // SAFETY: `bytes.is_ascii()` guarantees valid UTF-8
+        return unsafe { String::from_utf8_unchecked(bytes.to_vec()) };
+    }
+
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
         let ch = if b < 0x80 {
             b as char
         } else {
-            char::from_u32(table[(b - 0x80) as usize] as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
+            table[(b - 0x80) as usize]
         };
         out.push(ch);
     }
@@ -137,7 +128,17 @@ pub fn decode_bytes_to_string(bytes: &[u8], suggested_encoding: impl Into<Encodi
     }
 }
 
-const CP1250_80_FF: [u16; 128] = [
+const fn map_cp_table(raw: [u16; 128]) -> [char; 128] {
+    let mut out = ['\0'; 128];
+    let mut i = 0;
+    while i < 128 {
+        out[i] = char::from_u32(raw[i] as u32).unwrap();
+        i += 1;
+    }
+    out
+}
+
+const CP1250_80_FF: [char; 128] = map_cp_table([
     0x20AC, 0x0081, 0x201A, 0x0083, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x0160, 0x2039,
     0x015A, 0x0164, 0x017D, 0x0179, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
     0x0098, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A, 0x00A0, 0x02C7, 0x02D8, 0x0141,
@@ -149,9 +150,9 @@ const CP1250_80_FF: [u16; 128] = [
     0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, 0x010D, 0x00E9, 0x0119, 0x00EB,
     0x011B, 0x00ED, 0x00EE, 0x010F, 0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
     0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
-];
+]);
 
-const CP1251_80_FF: [u16; 128] = [
+const CP1251_80_FF: [char; 128] = map_cp_table([
     0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039,
     0x040A, 0x040C, 0x040B, 0x040F, 0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
     0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F, 0x00A0, 0x040E, 0x045E, 0x0408,
@@ -163,9 +164,9 @@ const CP1251_80_FF: [u16; 128] = [
     0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B,
     0x043C, 0x043D, 0x043E, 0x043F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
     0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
-];
+]);
 
-const CP1252_80_FF: [u16; 128] = [
+const CP1252_80_FF: [char; 128] = map_cp_table([
     0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
     0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
     0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178, 0x00A0, 0x00A1, 0x00A2, 0x00A3,
@@ -177,4 +178,4 @@ const CP1252_80_FF: [u16; 128] = [
     0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB,
     0x00EC, 0x00ED, 0x00EE, 0x00EF, 0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7,
     0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
-];
+]);

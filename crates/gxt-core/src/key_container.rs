@@ -66,7 +66,7 @@ impl<K: GxtKey> TypedKeyList<K> {
         self.context = ctx;
     }
 
-    pub fn get_key_offset_typed(&mut self, k: &K) -> u32 {
+    fn get_key_offset_typed(&mut self, k: &K) -> u32 {
         self.sort_by_keys();
         match self.keys.binary_search_by(|entry| entry.key.cmp(k)) {
             Ok(idx) => self.keys[idx].offset,
@@ -108,22 +108,26 @@ impl<K: GxtKey> TypedKeyList<K> {
         self.is_sorted_by_keys = true;
     }
 
-    fn sort_by_offset_using(&mut self, other_keys: Option<&mut KeyStorage>) {
-        if let Some(other) = other_keys {
-            other.sort_by_keys();
+    fn sort_by_offset(&mut self) {
+        self.keys.sort_by_key(|entry| entry.offset);
+        self.is_sorted_by_keys = false;
+    }
 
-            self.keys.sort_by(|l, r| {
-                let l_off = other.get_key_offset(&l.key.to_u16_vec(&self.context));
-                let r_off = other.get_key_offset(&r.key.to_u16_vec(&self.context));
-                if l_off == u32::MAX && r_off == u32::MAX {
-                    l.offset.cmp(&r.offset)
-                } else {
-                    l_off.cmp(&r_off)
-                }
-            });
-        } else {
-            self.keys.sort_by(|l, r| l.offset.cmp(&r.offset));
-        }
+    fn sort_by_offset_typed(&mut self, other: &mut TypedKeyList<K>) {
+        other.sort_by_keys();
+        self.keys.sort_by_cached_key(|entry| {
+            let other_off = other.get_key_offset_typed(&entry.key);
+            (other_off, entry.offset)
+        });
+        self.is_sorted_by_keys = false;
+    }
+
+    fn sort_by_offset_using(&mut self, other: &mut KeyStorage) {
+        other.sort_by_keys();
+        self.keys.sort_by_cached_key(|entry| {
+            let other_off = other.get_key_offset(&entry.key.to_u16_vec(&self.context));
+            (other_off, entry.offset)
+        });
         self.is_sorted_by_keys = false;
     }
 
@@ -284,10 +288,21 @@ impl KeyStorage {
     }
 
     pub fn sort_by_offset(&mut self) {
-        dispatch_keys!(self, k => k.sort_by_offset_using(None))
+        dispatch_keys!(self, k => k.sort_by_offset())
     }
 
     pub fn sort_by_offset_using(&mut self, other: Option<&mut KeyStorage>) {
-        dispatch_keys!(self, k => k.sort_by_offset_using(other))
+        match (self, other) {
+            (Self::Char8(a), Some(Self::Char8(b))) => a.sort_by_offset_typed(b),
+            (Self::Char16(a), Some(Self::Char16(b))) => a.sort_by_offset_typed(b),
+            (Self::Crc32(a), Some(Self::Crc32(b))) => a.sort_by_offset_typed(b),
+            (Self::Jenkins(a), Some(Self::Jenkins(b))) => a.sort_by_offset_typed(b),
+            (Self::Char8Time(a), Some(Self::Char8Time(b))) => a.sort_by_offset_typed(b),
+            (Self::Char12Time(a), Some(Self::Char12Time(b))) => a.sort_by_offset_typed(b),
+            (this, Some(other_keys)) => {
+                dispatch_keys!(this, k => k.sort_by_offset_using(other_keys))
+            }
+            (this, None) => this.sort_by_offset(),
+        }
     }
 }

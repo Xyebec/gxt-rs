@@ -89,24 +89,31 @@ fn write_table_to_txt<W: Write>(
     converter: &TextConverter,
     w: &mut W,
     table: &mut Table,
-    mut other_gxt: Option<&mut StringContainer>,
+    other_gxt: Option<&mut StringContainer>,
     sort_using_original: bool,
     table_name: &TableName,
     write_table_header: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let mut other_ref = other_gxt.as_deref_mut().filter(|o| o.has_table(table_name));
-    if let Some(other) = other_ref.as_deref_mut() {
-        let t = other.get_table_mut_checked(table_name)?;
-        t.keys.sort_by_keys();
+    let mut other_ctx = other_gxt.and_then(|o| {
+        let table = if table_name.is_empty_or_main() {
+            Some(&mut o.main_table)
+        } else {
+            o.mission_tables
+                .iter_mut()
+                .find(|(n, _)| n == table_name)
+                .map(|(_, t)| t)
+        };
+        table.map(|tbl| (tbl, &o.converter))
+    });
+
+    if let Some((ot, _)) = &mut other_ctx {
+        ot.keys.sort_by_keys();
     }
 
     table.find_unreachable_strings();
 
-    match (sort_using_original, other_ref.as_deref_mut()) {
-        (true, Some(other)) => {
-            let ot = other.get_table_mut_checked(table_name)?;
-            table.keys.sort_by_offset_using(Some(&mut ot.keys));
-        }
+    match (sort_using_original, &mut other_ctx) {
+        (true, Some((ot, _))) => table.keys.sort_by_offset_using(Some(&mut ot.keys)),
         _ => table.keys.sort_by_offset(),
     }
 
@@ -150,12 +157,10 @@ fn write_table_to_txt<W: Write>(
         let is_fallthrough = converter.fallthrough_keys.contains(&key);
         converter.convert_gxt_to_unicode_in_place(&mut str_u16, is_fallthrough);
 
-        if let Some(other) = other_ref.as_deref_mut() {
-            let mut orig_str = other.get_table_mut_checked(table_name)?.get_string(&key);
-            let orig_ft = other.converter.fallthrough_keys.contains(&key);
-            other
-                .converter
-                .convert_gxt_to_unicode_in_place(&mut orig_str, orig_ft);
+        if let Some((ot, other_converter)) = &mut other_ctx {
+            let mut orig_str = ot.get_string(&key);
+            let orig_ft = other_converter.fallthrough_keys.contains(&key);
+            other_converter.convert_gxt_to_unicode_in_place(&mut orig_str, orig_ft);
 
             if !orig_str.is_empty() && orig_str != str_u16 {
                 write_u16_le(w, "{".encode_utf16())?;

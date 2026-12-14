@@ -41,14 +41,20 @@ impl FromStr for KeyType {
     type Err = ParseKeyTypeError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.to_uppercase().as_str() {
-            "CHAR8" => Ok(Self::Char8),
-            "CHAR16" => Ok(Self::Char16),
-            "CRC32" => Ok(Self::Crc32),
-            "JENKINS" => Ok(Self::Jenkins),
-            "CHAR8_TIME" => Ok(Self::Char8Time),
-            "CHAR12_TIME" => Ok(Self::Char12Time),
-            _ => Err(ParseKeyTypeError(value.to_string())),
+        if value.eq_ignore_ascii_case("CHAR8") {
+            Ok(Self::Char8)
+        } else if value.eq_ignore_ascii_case("CHAR16") {
+            Ok(Self::Char16)
+        } else if value.eq_ignore_ascii_case("CRC32") {
+            Ok(Self::Crc32)
+        } else if value.eq_ignore_ascii_case("JENKINS") {
+            Ok(Self::Jenkins)
+        } else if value.eq_ignore_ascii_case("CHAR8_TIME") {
+            Ok(Self::Char8Time)
+        } else if value.eq_ignore_ascii_case("CHAR12_TIME") {
+            Ok(Self::Char12Time)
+        } else {
+            Err(ParseKeyTypeError(value.to_string()))
         }
     }
 }
@@ -171,6 +177,10 @@ impl Table {
             set.remove(&offset);
         }
 
+        if set.is_empty() {
+            return;
+        }
+
         let unreachable_key: U16String = UNREACHABLE_ID_KEY.encode_utf16().collect();
         for offset in set {
             self.keys.add_key(&unreachable_key, offset);
@@ -244,21 +254,17 @@ impl TextConverter {
             self.conversion_table.get_unicode_char(0x8000 | tilde) != (0x8000 | tilde);
 
         for wc in str_buf.iter_mut() {
-            let mut just_set = false;
-            if !is_tag {
-                is_tag = if b807e_is_busy {
-                    *wc == tilde
-                } else {
-                    (*wc & 0x7FFF) == tilde
-                };
-                just_set = true;
-            }
-
-            let closing_tilde = if b807e_is_busy {
+            let is_tilde = if b807e_is_busy {
                 *wc == tilde
             } else {
                 (*wc & 0x7FFF) == tilde
             };
+
+            let mut just_set = false;
+            if !is_tag {
+                is_tag = is_tilde;
+                just_set = true;
+            }
 
             if !is_tag {
                 *wc = self.conversion_table.get_unicode_char(*wc);
@@ -267,7 +273,7 @@ impl TextConverter {
             }
 
             if is_tag && !just_set {
-                is_tag = !closing_tilde;
+                is_tag = !is_tilde;
             }
         }
     }
@@ -362,7 +368,7 @@ impl StringContainer {
     pub fn add_string(&mut self, table_name: &TableName, key: &[u16], text: &[u16]) {
         let is_fallthrough = self.converter.fallthrough_keys.contains(key);
         let converted = self.converter.convert_unicode_to_gxt(text, is_fallthrough);
-        let table = self.get_table_mut(table_name);
+        let table = self.get_or_insert_table_mut(table_name);
         table.add_string(key, &converted);
     }
 
@@ -373,7 +379,7 @@ impl StringContainer {
         self.add_string(&tbl, &key_u16, &text_u16);
     }
 
-    fn get_table_mut(&mut self, name: &TableName) -> &mut Table {
+    fn get_or_insert_table_mut(&mut self, name: &TableName) -> &mut Table {
         if name.is_empty_or_main() {
             return &mut self.main_table;
         }
@@ -388,24 +394,30 @@ impl StringContainer {
         &mut self.mission_tables.last_mut().unwrap().1
     }
 
-    pub fn get_table_mut_checked(&mut self, name: &TableName) -> Result<&mut Table, String> {
+    pub fn table(&self, name: &TableName) -> Option<&Table> {
         if name.is_empty_or_main() {
-            return Ok(&mut self.main_table);
+            return Some(&self.main_table);
+        }
+
+        self.mission_tables
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, t)| t)
+    }
+
+    pub fn table_mut(&mut self, name: &TableName) -> Option<&mut Table> {
+        if name.is_empty_or_main() {
+            return Some(&mut self.main_table);
         }
 
         self.mission_tables
             .iter_mut()
             .find(|(n, _)| n == name)
             .map(|(_, t)| t)
-            .ok_or_else(|| format!("Missing table {}", name.as_str()))
     }
 
     pub fn has_table(&self, name: &TableName) -> bool {
-        if name.is_empty_or_main() {
-            return true;
-        }
-
-        self.mission_tables.iter().any(|(n, _)| n == name)
+        self.table(name).is_some()
     }
 
     fn write_gxt_table_list<W: Write + Seek>(
