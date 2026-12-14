@@ -310,13 +310,27 @@ pub struct StringContainer {
 
 impl StringContainer {
     pub fn new(key_type: KeyType, is_wide: bool, enable_tag_highlight: bool) -> Self {
+        Self::with_conversion_table(
+            key_type,
+            is_wide,
+            enable_tag_highlight,
+            ConversionTable::new(),
+        )
+    }
+
+    pub fn with_conversion_table(
+        key_type: KeyType,
+        is_wide: bool,
+        enable_tag_highlight: bool,
+        conversion_table: ConversionTable,
+    ) -> Self {
         Self {
             converter: TextConverter {
                 key_type,
                 is_wide,
                 enable_tag_highlight,
                 fallthrough_keys: HashSet::new(),
-                conversion_table: ConversionTable::new(),
+                conversion_table,
                 dictionary: None,
             },
             mission_tables: Vec::new(),

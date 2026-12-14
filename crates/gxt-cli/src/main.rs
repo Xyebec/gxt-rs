@@ -13,7 +13,9 @@ use clap::builder::{BoolishValueParser, PossibleValue, PossibleValuesParser, Typ
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, value_parser};
 use gxt_core::hash::HashDictionary;
 use gxt_core::string_container::KeyDictionary;
-use gxt_core::{Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags};
+use gxt_core::{
+    ConversionTable, Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags,
+};
 use gxt_txt::{
     TxtParseOptions, parse_txt_sources_into_container, write_txt_split_with, write_txt_to_writer,
 };
@@ -402,17 +404,23 @@ fn build_container(
     table_file: Option<&Path>,
     fallthrough_keys: &[String],
 ) -> Result<StringContainer, Box<dyn Error>> {
-    let mut container = StringContainer::new(key_type, is_wide, special_tagging);
-    if let Some(tbl) = table_file {
-        info!("Loading charset table '{}'...", tbl.display());
-        let file = File::open(tbl)
-            .map_err(|e| format!("Failed to open table file '{}': {e}", tbl.display()))?;
-        container
-            .converter
-            .conversion_table
-            .read_from(file)
-            .map_err(|e| format!("Failed to read table file '{}': {e}", tbl.display()))?;
-    }
+    let conversion_table = match table_file {
+        Some(table) => {
+            info!("Loading charset table '{}'...", table.display());
+            let file = File::open(table)
+                .map_err(|e| format!("Failed to open table file '{}': {e}", table.display()))?;
+            ConversionTable::from_reader(file)
+                .map_err(|e| format!("Failed to read table file '{}': {e}", table.display()))?
+        }
+        None => ConversionTable::new(),
+    };
+
+    let mut container = StringContainer::with_conversion_table(
+        key_type,
+        is_wide,
+        special_tagging,
+        conversion_table,
+    );
 
     container.converter.add_fallthrough_keys(fallthrough_keys);
     Ok(container)

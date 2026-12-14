@@ -30,35 +30,8 @@ impl ConversionTable {
         table.try_into().unwrap()
     }
 
-    #[inline]
-    pub fn get_gxt_char(&self, wc: u16) -> u16 {
-        self.map[wc as usize]
-    }
-
-    #[inline]
-    pub fn get_unicode_char(&self, gxtc: u16) -> u16 {
-        self.reverse_map[gxtc as usize]
-    }
-
-    #[inline]
-    pub fn set_unicode_char(&mut self, wc: u16, gxtc: u16) {
-        if self.map[wc as usize] == wc {
-            self.map[wc as usize] = gxtc;
-        }
-
-        if self.reverse_map[gxtc as usize] == gxtc {
-            self.reverse_map[gxtc as usize] = wc;
-        }
-    }
-
-    pub fn read_from<R: Read>(&mut self, reader: R) -> std::io::Result<()> {
-        for (i, slot) in self.map.iter_mut().enumerate() {
-            *slot = i as u16;
-        }
-        for (i, slot) in self.reverse_map.iter_mut().enumerate() {
-            *slot = i as u16;
-        }
-
+    pub fn from_reader<R: Read>(reader: R) -> std::io::Result<Self> {
+        let mut table = Self::new();
         let mut buf_reader = BufReader::new(reader);
         let mut line = String::new();
 
@@ -81,11 +54,32 @@ impl ConversionTable {
                 break;
             };
 
-            self.set_unicode_char(wc, gxtc);
+            table.set_unicode_char(wc, gxtc);
             line.clear();
         }
 
-        Ok(())
+        Ok(table)
+    }
+
+    #[inline]
+    pub fn get_gxt_char(&self, wc: u16) -> u16 {
+        self.map[wc as usize]
+    }
+
+    #[inline]
+    pub fn get_unicode_char(&self, gxtc: u16) -> u16 {
+        self.reverse_map[gxtc as usize]
+    }
+
+    #[inline]
+    pub fn set_unicode_char(&mut self, wc: u16, gxtc: u16) {
+        if self.map[wc as usize] == wc {
+            self.map[wc as usize] = gxtc;
+        }
+
+        if self.reverse_map[gxtc as usize] == gxtc {
+            self.reverse_map[gxtc as usize] = wc;
+        }
     }
 }
 
