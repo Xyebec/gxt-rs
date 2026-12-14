@@ -1,0 +1,83 @@
+# Format:
+# [preset-name]
+# table = path/to/table.txt
+# key_type = CHAR8 | CRC32 | JENKINS | CHAR8_TIME | CHAR12_TIME
+# wide = 0 | 1
+# big_endian = 0 | 1
+# header = 0 | 1 | 2
+# sort_tables = 0 | 1
+# sort_main = 0 | 1
+# uppercase = 0 | 1
+# remove_double_spaces = 0 | 1
+# fallthrough = KEY1,KEY2
+
+[iii]
+description = Grand Theft Auto III (PS2, PC, Mobile)
+table = tables/iii_table.txt
+
+[iii-pc-pl]
+description = Grand Theft Auto III (PC Polish)
+table = tables/iii_table_pl.txt
+
+[iii-pc-ru]
+description = Grand Theft Auto III (PC Russian)
+table = tables/iii_table_rus.txt
+fallthrough = WIN_95,WIN_DX,WIN_RSZ,WIN_TTL,WIN_VDM
+
+[iii-mobile-jp]
+description = Grand Theft Auto III (Mobile Japanese)
+table = tables/iii_table_mob_jpn.txt
+
+[iii-mobile-kr]
+description = Grand Theft Auto III (Mobile Korean)
+table = tables/iii_table_mob_kor.txt
+remove_double_spaces = 0
+
+[vc]
+description = Grand Theft Auto: Vice City (PS2, PC)
+table = tables/vc_sa_table.txt
+
+[vc-mobile]
+description = Grand Theft Auto: Vice City (Mobile)
+table = tables/vc_sa_table_mob.txt
+
+[vc-mobile-jp]
+description = Grand Theft Auto: Vice City (Mobile Japanese)
+table = tables/vc_table_mob_jpn.txt
+
+[vc-mobile-kr]
+description = Grand Theft Auto: Vice City (Mobile Korean)
+table = tables/vc_table_mob_kor.txt
+remove_double_spaces = 0
+
+[vc-mobile-ru]
+description = Grand Theft Auto: Vice City (Mobile Russian)
+table = tables/vc_table_mob_rus.txt
+
+[sa]
+description = Grand Theft Auto: San Andreas (PS2, PC)
+table = tables/vc_sa_table.txt
+key_type = CRC32
+wide = 0
+header = 1
+
+[iv-pc]
+description = Grand Theft Auto IV (PC)
+table = tables/iv_table.txt
+key_type = JENKINS
+header = 1
+sort_main = 0
+
+[lcs]
+description = Grand Theft Auto: Liberty City Stories (PS2, PSP)
+table = tables/lcs_table.txt
+sort_tables = 0
+
+[vcs]
+description = Grand Theft Auto: Vice City Stories (PS2, PSP)
+table = tables/iv_table.txt
+sort_tables = 0
+
+[mh1]
+description = Manhunt (PS2, PC)
+table = tables/mh1_table.txt

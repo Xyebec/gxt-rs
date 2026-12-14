@@ -15,12 +15,8 @@ fn main() {
         .nth(3)
         .expect("Failed to determine target profile directory");
 
-    for dir in ["tables", "dicts"] {
-        let src = assets_dir.join(dir);
-        if src.exists() {
-            copy_dir(src, exe_dir.join(dir)).expect("Failed to copy directory");
-        }
-    }
+    let target_assets_dir = exe_dir.join("assets");
+    copy_dir(&assets_dir, &target_assets_dir).expect("Failed to copy assets directory");
 }
 
 fn copy_dir(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result<()> {

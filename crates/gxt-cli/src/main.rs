@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use clap::builder::{BoolishValueParser, PossibleValue, PossibleValuesParser, TypedValueParser};
-use clap::{ArgAction, Parser, value_parser};
+use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, value_parser};
 use gxt_core::hash::HashDictionary;
 use gxt_core::string_container::KeyDictionary;
 use gxt_core::{Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags};
@@ -17,7 +17,7 @@ use gxt_txt::writer::write_txt_split;
 use gxt_txt::{TxtParseOptions, parse_txt_files_into_container, write_txt};
 
 use crate::log::{QUIET, setup_terminal};
-use crate::preset::GamePreset;
+use crate::preset::{GamePreset, load_all_presets, preset_value_parser};
 
 #[derive(Clone, Debug)]
 struct GxtFormat {
@@ -131,8 +131,8 @@ enum Command {
 
 #[derive(clap::Args, Debug)]
 struct CommonArgs {
-    /// Game preset that configures default flags (can be overridden by explicit flags)
-    #[arg(long = "game", value_enum)]
+    /// Game preset from presets.txt that configures default flags (can be overridden by explicit flags)
+    #[arg(long = "game", value_name = "PRESET", value_parser = GamePreset::dummy_parser())]
     game: Option<GamePreset>,
 
     /// Path to the generated file, or an output directory to split GXT tables into separate TXT files
@@ -325,7 +325,7 @@ impl TryFrom<CompileArgs> for CompileConfig {
             return Err("No valid TXT input files found".into());
         }
 
-        let mut format = args.common.game.map(GamePreset::format).unwrap_or_default();
+        let mut format = args.common.game.map(|p| p.format).unwrap_or_default();
         args.common.format.apply_to(&mut format);
 
         if let Some(h) = args.header {
@@ -357,7 +357,7 @@ impl TryFrom<CompileArgs> for CompileConfig {
 
 impl From<DecompileArgs> for DecompileConfig {
     fn from(args: DecompileArgs) -> Self {
-        let mut format = args.common.game.map(GamePreset::format).unwrap_or_default();
+        let mut format = args.common.game.map(|p| p.format).unwrap_or_default();
         args.common.format.apply_to(&mut format);
 
         let original = args.original_input.map(|gxt_file| OriginalGxtConfig {
@@ -406,6 +406,15 @@ fn build_container(
     Ok(container)
 }
 
+pub fn resolve_asset_path(rel_path: impl AsRef<Path>) -> PathBuf {
+    let asset_rel = Path::new("assets").join(rel_path);
+    if asset_rel.exists() {
+        return asset_rel;
+    }
+
+    get_application_path().join(asset_rel)
+}
+
 pub fn get_application_path() -> PathBuf {
     env::current_exe()
         .ok()
@@ -426,14 +435,7 @@ fn load_dictionary_for_container(container: &mut StringContainer, custom_path: O
 
     let path = match custom_path {
         Some(p) => p.to_path_buf(),
-        None => {
-            let p = PathBuf::from(rel_path);
-            if p.exists() {
-                p
-            } else {
-                get_application_path().join(p)
-            }
-        }
+        None => resolve_asset_path(rel_path),
     };
 
     if !path.exists() {
@@ -629,7 +631,21 @@ fn log_table_stats(container: &StringContainer) {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let args = CliArgs::parse();
+    let presets = load_all_presets().unwrap_or_else(|err| {
+        warn!("{}", err);
+        Vec::new()
+    });
+
+    let mut cmd = CliArgs::command();
+    for sub in cmd.get_subcommands_mut() {
+        *sub = std::mem::take(sub).mut_arg("game", |arg| {
+            arg.value_parser(preset_value_parser(presets.clone()))
+        });
+    }
+
+    let matches = cmd.get_matches();
+    let args = CliArgs::from_arg_matches(&matches)?;
+
     QUIET.store(args.quiet, Ordering::Relaxed);
 
     info!(
