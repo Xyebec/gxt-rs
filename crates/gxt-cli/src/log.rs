@@ -95,7 +95,7 @@ macro_rules! debug {
 macro_rules! info {
     ($($arg:tt)*) => {
         if $crate::log::enabled($crate::log::Level::Info) {
-            if crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
+            if $crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
                 println!("  \x1b[36m>\x1b[0m {}", format_args!($($arg)*));
             } else {
                 println!("  > {}", format_args!($($arg)*));
@@ -108,7 +108,7 @@ macro_rules! info {
 macro_rules! success {
     ($($arg:tt)*) => {
         if $crate::log::enabled($crate::log::Level::Info) {
-            if crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
+            if $crate::log::COLOR_STDOUT.load(::std::sync::atomic::Ordering::Relaxed) {
                 println!("\x1b[1;32m[OK]\x1b[0m \x1b[1m{}\x1b[0m", format_args!($($arg)*));
             } else {
                 println!("[OK] {}", format_args!($($arg)*));
@@ -121,7 +121,7 @@ macro_rules! success {
 macro_rules! warn {
     ($($arg:tt)*) => {
         if $crate::log::enabled($crate::log::Level::Warn) {
-            if crate::log::COLOR_STDERR.load(::std::sync::atomic::Ordering::Relaxed) {
+            if $crate::log::COLOR_STDERR.load(::std::sync::atomic::Ordering::Relaxed) {
                 eprintln!("  \x1b[1;33m[WARN]\x1b[0m \x1b[33m{}\x1b[0m", format_args!($($arg)*));
             } else {
                 eprintln!("[WARN] {}", format_args!($($arg)*));
