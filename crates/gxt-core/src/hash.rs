@@ -45,7 +45,7 @@ impl<A: HashAlgorithm> HashDictionary<A> {
         }
     }
 
-    pub fn from_str(content: &str) -> Self {
+    pub fn from_text(content: &str) -> Self {
         let mut dict = Self::new();
         for line in content.lines() {
             let line = line.trim();
