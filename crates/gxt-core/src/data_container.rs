@@ -87,10 +87,10 @@ impl GxtChar for u16 {
             let bytes_slice = &mut chunk[..chars_to_read * 2];
             r.read_exact(bytes_slice)?;
 
-            let pairs = bytes_slice.chunks_exact(2).map(|b| [b[0], b[1]]);
+            let (pairs, _remainder) = bytes_slice.as_chunks::<2>();
             match endian {
-                Endian::Little => loaded.extend(pairs.map(u16::from_le_bytes)),
-                Endian::Big => loaded.extend(pairs.map(u16::from_be_bytes)),
+                Endian::Little => loaded.extend(pairs.iter().copied().map(u16::from_le_bytes)),
+                Endian::Big => loaded.extend(pairs.iter().copied().map(u16::from_be_bytes)),
             }
 
             remaining -= chars_to_read;

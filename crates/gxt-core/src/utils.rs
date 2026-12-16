@@ -74,15 +74,15 @@ impl_endian_io!(read_u16_endian, write_u16_endian, u16);
 impl_endian_io!(read_u32_endian, write_u32_endian, u32);
 
 fn decode_utf16(bytes: &[u8], from_bytes: fn([u8; 2]) -> u16) -> String {
-    let mut chunks = bytes.chunks_exact(2);
-    let mut out = String::with_capacity(bytes.len() / 2);
+    let (chunks, remainder) = bytes.as_chunks::<2>();
+    let mut out = String::with_capacity(chunks.len());
 
-    let iter = chunks.by_ref().map(|c| from_bytes([c[0], c[1]]));
+    let iter = chunks.iter().copied().map(from_bytes);
     for result in char::decode_utf16(iter) {
         out.push(result.unwrap_or(char::REPLACEMENT_CHARACTER));
     }
 
-    if !chunks.remainder().is_empty() {
+    if !remainder.is_empty() {
         out.push(char::REPLACEMENT_CHARACTER);
     }
 
