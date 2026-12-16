@@ -94,6 +94,8 @@ fn parse_preprocessed_chunks(
     };
 
     let mut chunks = content[first_bracket..].split('[').skip(1).peekable();
+
+    #[allow(clippy::while_let_on_iterator)]
     while let Some(chunk) = chunks.next() {
         let Some((raw_key, text_part)) = chunk.split_once(']') else {
             let preview: String = chunk.chars().take(15).collect();
