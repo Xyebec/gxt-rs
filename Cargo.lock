@@ -103,6 +103,15 @@ name = "gxt-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gxt-common",
+ "gxt-core",
+ "gxt-txt",
+]
+
+[[package]]
+name = "gxt-common"
+version = "0.1.0"
+dependencies = [
  "gxt-core",
  "gxt-txt",
 ]

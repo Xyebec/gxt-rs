@@ -7,52 +7,20 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::rc::Rc;
 
 use clap::builder::{BoolishValueParser, PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, value_parser};
-use gxt_core::hash::HashDictionary;
-use gxt_core::string_container::KeyDictionary;
-use gxt_core::{
-    ConversionTable, Crc32, Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags,
+use gxt_common::{
+    DictLoadStatus, GamePreset, GxtFormat, build_container, load_dictionary_for_container,
+    load_presets,
 };
+use gxt_core::{Encoding, Endian, HeaderType, KeyType, StringContainer, WriteFlags};
 use gxt_txt::{
     TxtParseOptions, parse_txt_sources_into_container, write_txt_split_with, write_txt_to_writer,
 };
 
 use crate::log::{Level, setup_terminal};
-use crate::preset::{GamePreset, load_all_presets, preset_value_parser};
-
-#[derive(Clone, Debug)]
-struct GxtFormat {
-    pub table_file: Option<PathBuf>,
-    pub key_type: KeyType,
-    pub is_wide: bool,
-    pub fallthrough_keys: Vec<String>,
-    pub endian: Endian,
-    pub remove_double_spaces: bool,
-    pub header_type: HeaderType,
-    pub sort_tables: bool,
-    pub sort_main: bool,
-    pub uppercase: bool,
-}
-
-impl Default for GxtFormat {
-    fn default() -> Self {
-        Self {
-            table_file: None,
-            key_type: KeyType::Char8,
-            is_wide: true,
-            fallthrough_keys: Vec::new(),
-            endian: Endian::Little,
-            remove_double_spaces: true,
-            header_type: HeaderType::default(),
-            sort_tables: true,
-            sort_main: true,
-            uppercase: true,
-        }
-    }
-}
+use crate::preset::{dummy_game_preset_parser, preset_value_parser};
 
 #[derive(clap::Args, Debug)]
 struct GxtFormatArgs {
@@ -140,7 +108,7 @@ enum Command {
 #[derive(clap::Args, Debug)]
 struct CommonArgs {
     /// Game preset from presets.txt that configures default flags (can be overridden by explicit flags)
-    #[arg(long = "game", value_name = "PRESET", value_parser = GamePreset::dummy_parser())]
+    #[arg(long = "game", value_name = "PRESET", value_parser = dummy_game_preset_parser())]
     game: Option<GamePreset>,
 
     /// Path to the generated file, or an output directory to split GXT tables into separate TXT files
@@ -397,112 +365,30 @@ impl From<DecompileArgs> for DecompileConfig {
     }
 }
 
-fn build_container(
-    key_type: KeyType,
-    is_wide: bool,
-    special_tagging: bool,
-    table_file: Option<&Path>,
-    fallthrough_keys: &[String],
-) -> Result<StringContainer, Box<dyn Error>> {
-    let conversion_table = match table_file {
-        Some(table) => {
-            info!("Loading charset table '{}'...", table.display());
-            let file = File::open(table)
-                .map_err(|e| format!("Failed to open table file '{}': {e}", table.display()))?;
-            ConversionTable::from_reader(file)
-                .map_err(|e| format!("Failed to read table file '{}': {e}", table.display()))?
+fn load_dict_logged(container: &mut StringContainer, custom_path: Option<&Path>) {
+    match load_dictionary_for_container(container, custom_path) {
+        DictLoadStatus::NotRequired => {
+            debug!(
+                "Key type {:?} does not require a hash dictionary",
+                container.converter.key_type
+            );
         }
-        None => ConversionTable::new(),
-    };
-
-    let mut container = StringContainer::with_conversion_table(
-        key_type,
-        is_wide,
-        special_tagging,
-        conversion_table,
-    );
-
-    container.converter.add_fallthrough_keys(fallthrough_keys);
-    Ok(container)
-}
-
-pub fn resolve_asset_path(rel_path: impl AsRef<Path>) -> PathBuf {
-    let normalized_rel: PathBuf = rel_path.as_ref().components().collect();
-    let asset_rel = Path::new("assets").join(normalized_rel);
-    if asset_rel.exists() {
-        return asset_rel;
-    }
-
-    get_application_path().join(asset_rel)
-}
-
-pub fn get_application_path() -> PathBuf {
-    env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-fn load_dictionary_for_container(container: &mut StringContainer, custom_path: Option<&Path>) {
-    let default_rel = match container.converter.key_type {
-        KeyType::Crc32 => Some("dicts/crc32_dictionary.txt"),
-        KeyType::Jenkins => Some("dicts/jenkins_dictionary.txt"),
-        _ => None,
-    };
-
-    let Some(rel_path) = default_rel else {
-        debug!(
-            "Key type {:?} does not require a hash dictionary",
-            container.converter.key_type
-        );
-        return;
-    };
-
-    let path = match custom_path {
-        Some(p) => p.to_path_buf(),
-        None => resolve_asset_path(rel_path),
-    };
-    debug!("Resolving dictionary at '{}'", path.display());
-
-    if !path.exists() {
-        warn!(
-            "Dictionary '{}' not found, hashed keys will be formatted as hex",
-            path.display()
-        );
-        return;
-    }
-
-    let Ok(file) = File::open(&path) else {
-        warn!("Failed to open dictionary '{}'", path.display());
-        return;
-    };
-
-    match container.converter.key_type {
-        KeyType::Crc32 => match HashDictionary::<Crc32>::from_reader(file) {
-            Ok(dict) => {
-                info!(
-                    "Dictionary '{}' loaded ({} entries)",
-                    path.display(),
-                    dict.len()
-                );
-                container.set_dictionary(KeyDictionary::Crc32(Rc::new(dict)));
-            }
-            Err(e) => warn!("Failed to read dictionary '{}': {}", path.display(), e),
-        },
-        KeyType::Jenkins => {
-            match gxt_core::hash::HashDictionary::<gxt_core::hash::Jenkins>::from_reader(file) {
-                Ok(dict) => {
-                    info!(
-                        "Dictionary '{}' loaded ({} entries)",
-                        path.display(),
-                        dict.len()
-                    );
-                    container.set_dictionary(KeyDictionary::Jenkins(Rc::new(dict)));
-                }
-                Err(e) => warn!("Failed to read dictionary '{}': {}", path.display(), e),
-            }
+        DictLoadStatus::Loaded { path, entries } => {
+            info!(
+                "Dictionary '{}' loaded ({} entries)",
+                path.display(),
+                entries
+            );
         }
-        _ => {}
+        DictLoadStatus::NotFound { path } => {
+            warn!(
+                "Dictionary '{}' not found, hashed keys will be formatted as hex",
+                path.display()
+            );
+        }
+        DictLoadStatus::Failed { path, error } => {
+            warn!("Failed to read dictionary '{}': {}", path.display(), error);
+        }
     }
 }
 
@@ -561,7 +447,7 @@ fn decompile_gxt(cfg: DecompileConfig) -> Result<(), Box<dyn Error>> {
         cfg.format.table_file.as_deref(),
         &cfg.format.fallthrough_keys,
     )?;
-    load_dictionary_for_container(&mut container, cfg.dict_file.as_deref());
+    load_dict_logged(&mut container, cfg.dict_file.as_deref());
 
     let mut orig_container = if let Some(ref orig) = cfg.original {
         info!("Loading original GXT '{}'...", orig.gxt_file.display());
@@ -743,7 +629,7 @@ fn log_table_stats(container: &StringContainer) {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let presets = load_all_presets().unwrap_or_else(|err| {
+    let presets = load_presets().unwrap_or_else(|err| {
         warn!("{}", err);
         Vec::new()
     });

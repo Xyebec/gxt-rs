@@ -1,0 +1,7 @@
+[package]
+name = "gxt-common"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gxt-core = { path = "../gxt-core" }
